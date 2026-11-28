@@ -49,11 +49,11 @@
   "inventory": {
     "path": "contracts/executable-inventory-2026-11-29.json",
     "schema_version": 1,
-    "sha256": "cc12b7e642de535cd71d2773088e823c5510af910bca644573f2d7eff286619f",
+    "sha256": "4445aa0e011f8d1c6e6187758a2a4a1b72d948f5eaa5b3154659009cecb59e47",
     "status": "INVENTORY_RECORDED_PENDING_OWNER_REVIEW",
     "note": "Machine-readable executable inventory at the recorded heads. Recording does not grant rights, admit data, change gates or enable execution.",
     "supersedes": {
-      "sha256": "47d5b544d3ee76c57fa2e8e35cac86bff527cc4d6306e67bd27a33eca7533750",
+      "sha256": "cc12b7e642de535cd71d2773088e823c5510af910bca644573f2d7eff286619f",
       "role": "SUPERSEDED"
     }
   },

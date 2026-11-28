@@ -281,6 +281,74 @@ INVENTORY_FACTS = {
     "dataset_admitted": False,
     "synthetic_market_shaped_tests": "RETIRED_UNDER_D11",
 }
+INVENTORY_DISCOVERY_BASIS = "EXACT_R0_SOURCE_TREES"
+INVENTORY_WORKSPACE_REPO = "siebensterne-workspace"
+INVENTORY_CARGO_VERBS = {
+    "bin": "cargo run --bin ",
+    "example": "cargo run --example ",
+    "test": "cargo test --test ",
+    "bench": "cargo bench --bench ",
+}
+
+
+def canonical_inventory_digest(obj: object) -> str:
+    payload = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def inventory_identity(record: dict) -> tuple:
+    return (record.get("repository"), record.get("source_path"), record.get("entry_point"))
+
+
+def repo_base(root: Path, repository: object) -> Path | None:
+    if repository == INVENTORY_WORKSPACE_REPO:
+        return root
+    if repository in ("fieldbook", "nirnay"):
+        return root / str(repository)
+    return None
+
+
+def safe_inventory_path(source_path: object, repository: object, root: Path) -> tuple[bool, bool]:
+    """Return (structurally safe, resolves beneath the declared repo root)."""
+    if not isinstance(source_path, str) or not source_path.strip():
+        return False, False
+    file_part = source_path.split(" -> ", 1)[0]
+    parts = Path(file_part).parts
+    if Path(file_part).is_absolute() or ".." in parts or not file_part:
+        return False, False
+    base = repo_base(root, repository)
+    if base is None:
+        return False, False
+    resolved = (base / file_part).resolve()
+    return True, resolved.is_relative_to(base.resolve())
+
+
+def entry_point_matches(record: dict, target_kind: object) -> bool:
+    """Check that an entry point really names its discovered Cargo/Python/script target."""
+    if not isinstance(target_kind, str) or ":" not in target_kind:
+        return False
+    family, _, tail = target_kind.partition(":")
+    entry = record.get("entry_point")
+    path = record.get("source_path")
+    if not isinstance(entry, str) or not isinstance(path, str):
+        return False
+    if family == "cargo":
+        kind, _, name = tail.partition(":")
+        return kind in INVENTORY_CARGO_VERBS and entry == INVENTORY_CARGO_VERBS[kind] + name
+    if family == "python-console":
+        prefix, sep, target = path.partition(" -> ")
+        return bool(sep) and entry == tail and prefix.endswith("pyproject.toml") and bool(target)
+    if family == "python-script":
+        return path == tail and entry in (f"python3 {tail}", f"python3 {tail} (pytest)")
+    if family == "shell":
+        return path == tail and entry == f"bash {tail}"
+    if family == "research-query":
+        return path == tail and entry == f"q {tail}"
+    if family == "test-double":
+        return path == "crates/broker-adapter/src/simulator.rs" and entry == f"{tail} (in-process test double)"
+    if family == "script":
+        return path == tail and entry in (f"bash {tail}", f"python3 {tail}")
+    return False
 
 
 def list_has_fields(obj: object, key: str, fields: tuple[str, ...]) -> bool:
@@ -1565,6 +1633,155 @@ def inventory_field_ok(record: dict, key: str) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def verify_inventory_discovery(results: list[dict], root: Path, inventory: dict, records: list[dict]) -> None:
+    """R0.1: bind every record to a real discovered target and a safe source path."""
+    live = all((root / repo / "Cargo.toml").is_file() for repo in ("fieldbook", "nirnay"))
+
+    basis = inventory.get("snapshot_basis")
+    basis_ok = (
+        isinstance(basis, dict)
+        and basis.get("workspace_head_at_snapshot") == INVENTORY_BASE_SHA
+        and basis.get("final_workspace_head") == "OMITTED_SELF_REFERENCE"
+        and "self-reference" in str(basis.get("note", "")).lower()
+        and isinstance(inventory.get("note"), str)
+        and "self-reference" in inventory["note"].lower()
+    )
+    check(results, basis_ok, "inventory/snapshot/basis",
+          f"snapshot={str((basis or {}).get('workspace_head_at_snapshot'))[:12]} final={(basis or {}).get('final_workspace_head')!r}")
+
+    discovery = inventory.get("discovery")
+    discovery_ok = isinstance(discovery, dict) and (
+        discovery.get("basis") == INVENTORY_DISCOVERY_BASIS
+        and isinstance(discovery.get("method"), str)
+        and discovery.get("source_heads") == inventory.get("source_heads")
+        and isinstance(discovery.get("summary"), dict)
+        and isinstance(discovery.get("entries"), list)
+        and bool(discovery.get("entries"))
+        and isinstance(discovery.get("sha256"), str)
+        and re.fullmatch(r"[0-9a-f]{64}", discovery["sha256"]) is not None
+    )
+    check(results, discovery_ok, "inventory/discovery/entry",
+          f"basis={(discovery or {}).get('basis')!r} entries={len((discovery or {}).get('entries') or [])}")
+    if not discovery_ok:
+        check(results, False, "inventory/discovery/digest", "SKIPPED: malformed discovery")
+        check(results, False, "inventory/discovery/summary", "SKIPPED: malformed discovery")
+        check(results, False, "inventory/discovery/one_to_one", "SKIPPED: malformed discovery")
+        check(results, False, "inventory/entry_point/target", "SKIPPED: malformed discovery")
+        check(results, False, "inventory/source_path/safe", "SKIPPED: malformed discovery")
+        check(results, False, "inventory/source_path/scope", "SKIPPED: malformed discovery")
+        check(results, False, "inventory/source_path/exists", "SKIPPED: malformed discovery")
+        check(results, False, "inventory/discovery/live", "SKIPPED: malformed discovery")
+        return
+    assert isinstance(discovery, dict)
+    entries = discovery["entries"]
+    entry_objects = [entry for entry in entries if isinstance(entry, dict)]
+
+    check(results, canonical_inventory_digest(entries) == discovery["sha256"],
+          "inventory/discovery/digest", f"recorded={discovery['sha256'][:12]} actual={canonical_inventory_digest(entries)[:12]}")
+
+    kinds = Counter(
+        (entry.get("repository"), entry["target_kind"].split(":", 2)[1])
+        for entry in entry_objects
+        if isinstance(entry.get("target_kind"), str)
+        and entry["target_kind"].startswith("cargo:")
+        and entry["target_kind"].count(":") >= 2
+    )
+    summary = discovery["summary"]
+    cargo_summary = summary.get("cargo") if isinstance(summary, dict) else None
+    shell_summary = summary.get("shell") if isinstance(summary, dict) else None
+    query_summary = summary.get("research_query") if isinstance(summary, dict) else None
+    expected_summary = all(
+        isinstance(cargo_summary, dict)
+        and isinstance(cargo_summary.get(repo), dict)
+        and isinstance(shell_summary, dict)
+        and isinstance(query_summary, dict)
+        and all(cargo_summary[repo].get(kind, 0) == kinds.get((repo, kind), 0)
+                for kind in ("bin", "example", "test", "bench"))
+        and shell_summary.get(repo) == sum(
+            1 for entry in entry_objects
+            if entry.get("repository") == repo and str(entry.get("target_kind", "")).startswith("shell:")
+        )
+        and query_summary.get(repo) == sum(
+            1 for entry in entry_objects
+            if entry.get("repository") == repo and str(entry.get("target_kind", "")).startswith("research-query:")
+        )
+        for repo in ("fieldbook", "nirnay")
+    ) and isinstance(summary, dict) and summary.get("python_console") == sum(
+        1 for entry in entry_objects if str(entry.get("target_kind", "")).startswith("python-console:")
+    )
+    check(results, expected_summary, "inventory/discovery/summary",
+          f"cargo={dict(kinds)} python_console={summary.get('python_console') if isinstance(summary, dict) else None}")
+
+    entry_identities = [inventory_identity(entry) for entry in entry_objects]
+    record_identities = [inventory_identity(record) for record in records]
+    one_to_one = (
+        len(entry_objects) == len(entries)
+        and len(entry_identities) == len(set(entry_identities))
+        and len(record_identities) == len(set(record_identities))
+        and set(entry_identities) == set(record_identities)
+    )
+    check(results, one_to_one, "inventory/discovery/one_to_one",
+          f"discovered={len(entry_identities)} recorded={len(record_identities)} unmatched={len(set(entry_identities) ^ set(record_identities))}")
+
+    targets = {inventory_identity(entry): entry.get("target_kind") for entry in entry_objects}
+    target_ok = all(
+        identity in targets and entry_point_matches(record, targets[identity])
+        for record, identity in zip(records, record_identities)
+    )
+    check(results, target_ok, "inventory/entry_point/target",
+          f"matched={sum(1 for r, i in zip(records, record_identities) if i in targets and entry_point_matches(r, targets[i]))}/{len(records)}")
+
+    safe_ok = all(safe_inventory_path(record.get("source_path"), record.get("repository"), root)[0]
+                  and safe_inventory_path(record.get("source_path"), record.get("repository"), root)[1]
+                  for record in records)
+    check(results, safe_ok, "inventory/source_path/safe", "no absolute or '..' path; resolves beneath declared repository root")
+
+    def scoped(record: dict) -> bool:
+        file_part = str(record.get("source_path", "")).split(" -> ", 1)[0]
+        repo = record.get("repository")
+        foreign = ("fieldbook/", "nirnay/") if repo == INVENTORY_WORKSPACE_REPO else (
+            ("nirnay/",) if repo == "fieldbook" else ("fieldbook/",)
+        )
+        return not file_part.startswith(foreign)
+
+    check(results, all(scoped(record) for record in records), "inventory/source_path/scope",
+          "no foreign repository prefix in source_path")
+
+    if live:
+        exists_ok = all(
+            (repo_base(root, record.get("repository")) is not None)
+            and (repo_base(root, record.get("repository")) /
+                 str(record.get("source_path", "")).split(" -> ", 1)[0]).resolve().is_file()
+            for record in records
+        )
+        check(results, exists_ok, "inventory/source_path/exists",
+              f"source_files_present={sum(1 for r in records if (repo_base(root, r.get('repository')) / str(r.get('source_path', '')).split(' -> ', 1)[0]).is_file())}/{len(records)}")
+    else:
+        check(results, True, "inventory/source_path/exists", "SKIPPED: self-test fixtures have no source checkouts")
+
+    if live:
+        generator = root / "scripts" / "generate_executable_inventory.py"
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(generator), "--root", str(root), "--discover-only"],
+                cwd=str(root), capture_output=True, text=True, timeout=300, check=False,
+            )
+            regenerated = json.loads(proc.stdout) if proc.returncode == 0 else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            regenerated = None
+        live_ok = (
+            isinstance(regenerated, dict)
+            and regenerated.get("entries") == entries
+            and regenerated.get("sha256") == discovery["sha256"]
+            and regenerated.get("source_heads") == discovery["source_heads"]
+            and regenerated.get("summary") == summary
+        )
+        check(results, live_ok, "inventory/discovery/live",
+              f"generator_exit={proc.returncode if 'proc' in locals() else 'error'} entries_match={isinstance(regenerated, dict) and regenerated.get('entries') == entries}")
+    else:
+        check(results, True, "inventory/discovery/live", "SKIPPED: self-test fixtures have no source checkouts")
+
+
 def verify_inventory(results: list[dict], root: Path) -> None:
     """Validate the R0 executable inventory without changing any gate."""
     index, index_err = load_json(root / "contracts" / "contract-index.json")
@@ -1675,8 +1892,8 @@ def verify_inventory(results: list[dict], root: Path) -> None:
             if any(needle in str(r.get("name", "")) or needle in str(r.get("source_path", "")) for needle in needles)
         ]
 
-    paper_runner = matching("apps/paper-runner/src/bin/paper_run.rs")
-    paper_engine = matching("paper-engine-run")
+    paper_runner = matching("simulation/paper-runner/src/bin/paper_run.rs")
+    paper_engine = matching("dataset-execution-probe", "crates/paper-engine/src/bin/paper_run.rs")
     simulated_broker = matching("SimulatedBroker")
     upstox_recorder = matching("upstox_recorder.rs")
     fyers_recorder = matching("fyers_recorder.cli:main", "src/fyers_recorder/cli.py")
@@ -1735,6 +1952,7 @@ def verify_inventory(results: list[dict], root: Path) -> None:
         and totals["by_repository"] == dict(Counter(r.get("repository") for r in records))
     )
     check(results, totals_ok, "inventory/totals", f"records={len(items)}")
+    verify_inventory_discovery(results, root, inventory, records)
 
 
 def verify(
@@ -2029,16 +2247,24 @@ def inventory_fixture(heads: dict) -> dict:
     """Minimal design-only inventory that satisfies verify_inventory.
 
     Used only by --self-test. It records no real executable, grants no right,
-    admits no data and changes no gate.
+    admits no data and changes no gate. Its paths and target names mirror the
+    corrected R0.1 shape so the new discovery checks can be exercised without
+    any real source checkout.
     """
+    source_heads = {
+        "workspace": INVENTORY_BASE_SHA,
+        "fieldbook": heads["fieldbook"],
+        "nirnay": heads["nirnay"],
+    }
 
-    def rec(name: str, repo: str, path: str, cls: str, **overrides: object) -> dict:
+    def rec(name: str, repo: str, path: str, entry: str, cls: str,
+            kind: str, **overrides: object) -> dict:
         synthetic = cls in ("SIMULATION_ONLY", "TEST_ONLY")
         item = {
             "name": name,
             "repository": repo,
             "source_path": path,
-            "entry_point": "fixture-entry",
+            "entry_point": entry,
             "runtime_dependencies": ["python 3.12 (stdlib)"],
             "data_origin": "synthetic self-test fixture",
             "rights_requirement": "NONE (no rights-controlled data)",
@@ -2055,32 +2281,72 @@ def inventory_fixture(heads: dict) -> dict:
         item.update(overrides)
         return item
 
-    items = [
-        rec("apps/paper-runner (paper_run)", "nirnay", "apps/paper-runner/src/bin/paper_run.rs", "SIMULATION_ONLY"),
-        rec("paper-engine-run", "nirnay", "crates/paper-engine/src/bin/paper_run.rs", "SIMULATION_ONLY"),
-        rec("SimulatedBroker", "nirnay", "crates/broker-adapter/src/simulator.rs", "TEST_ONLY"),
-        rec("upstox-recorder", "nirnay", "apps/upstox-tools/src/bin/upstox_recorder.rs", "BLOCKED", production_status="PROTOTYPE_BLOCKED_PENDING_RIGHTS"),
-        rec("nirnay-fyers-recorder", "nirnay", "apps/fyers-recorder/src/fyers_recorder/cli.py", "BLOCKED", production_status="PROTOTYPE_BLOCKED_PENDING_RIGHTS"),
-        rec("nirnay-kite", "nirnay", "apps/kite-ops/src/kite_ops/cli.py", "VERIFICATION_ONLY", order_placement="HARD_DISABLED"),
-        rec("e2e-paper-path-gate", "siebensterne-workspace", "scripts/e2e_paper_path.sh", "VERIFICATION_ONLY", rights_gate="REJECT_RIGHTS_EVIDENCE"),
-        rec("fieldbook", "fieldbook", "src/main.rs", "PRODUCTION_CANDIDATE"),
-        rec("cost-cli", "nirnay", "apps/cost-cli/src/main.rs", "RESEARCH_ONLY"),
-        rec("retired-fixture", "nirnay", "tests/retired.rs", "RETIRED"),
+    specs = [
+        ("paper-runner-simulation", "nirnay", "simulation/paper-runner/src/bin/paper_run.rs",
+         "cargo run --bin paper-runner-simulation", "SIMULATION_ONLY", "cargo:bin:paper-runner-simulation", {}),
+        ("dataset-execution-probe", "nirnay", "crates/paper-engine/src/bin/paper_run.rs",
+         "cargo run --bin dataset-execution-probe", "SIMULATION_ONLY", "cargo:bin:dataset-execution-probe", {}),
+        ("SimulatedBroker", "nirnay", "crates/broker-adapter/src/simulator.rs",
+         "broker_adapter::simulator::SimulatedBroker (in-process test double)", "TEST_ONLY",
+         "test-double:broker_adapter::simulator::SimulatedBroker", {}),
+        ("upstox-recorder", "nirnay", "apps/upstox-tools/src/bin/upstox_recorder.rs",
+         "cargo run --bin upstox-recorder", "BLOCKED", "cargo:bin:upstox-recorder",
+         {"production_status": "PROTOTYPE_BLOCKED_PENDING_RIGHTS"}),
+        ("nirnay-fyers-recorder", "nirnay",
+         "apps/fyers-recorder/pyproject.toml -> fyers_recorder.cli:main",
+         "nirnay-fyers-recorder", "BLOCKED", "python-console:nirnay-fyers-recorder",
+         {"production_status": "PROTOTYPE_BLOCKED_PENDING_RIGHTS"}),
+        ("nirnay-kite", "nirnay", "apps/kite-ops/pyproject.toml -> kite_ops.cli:main",
+         "nirnay-kite", "VERIFICATION_ONLY", "python-console:nirnay-kite",
+         {"order_placement": "HARD_DISABLED"}),
+        ("e2e-paper-path-gate", "siebensterne-workspace", "scripts/e2e_paper_path.sh",
+         "bash scripts/e2e_paper_path.sh", "VERIFICATION_ONLY", "script:scripts/e2e_paper_path.sh",
+         {"rights_gate": "REJECT_RIGHTS_EVIDENCE"}),
+        ("fieldbook", "fieldbook", "src/main.rs", "cargo run --bin fieldbook",
+         "PRODUCTION_CANDIDATE", "cargo:bin:fieldbook", {}),
+        ("cost-cli", "nirnay", "apps/cost-cli/src/main.rs", "cargo run --bin cost-cli",
+         "RESEARCH_ONLY", "cargo:bin:cost-cli", {}),
+        ("retired-fixture", "nirnay", "tests/retired.rs", "cargo test --test retired",
+         "RETIRED", "cargo:test:retired", {}),
     ]
+    items = [rec(name, repo, path, entry, cls, kind, **extra)
+             for name, repo, path, entry, cls, kind, extra in specs]
+    entries = [
+        {"repository": repo, "source_path": path, "entry_point": entry, "target_kind": kind}
+        for _name, repo, path, entry, _cls, kind, _extra in specs
+    ]
+    discovery = {
+        "basis": INVENTORY_DISCOVERY_BASIS,
+        "method": "synthetic self-test discovery fixture",
+        "source_heads": source_heads,
+        "summary": {
+            "cargo": {
+                "fieldbook": {"bin": 1, "example": 0, "test": 0, "bench": 0},
+                "nirnay": {"bin": 4, "example": 0, "test": 1, "bench": 0},
+            },
+            "python_console": 2,
+            "shell": {"fieldbook": 0, "nirnay": 0},
+            "research_query": {"fieldbook": 0, "nirnay": 0},
+        },
+        "entries": entries,
+    }
+    discovery["sha256"] = canonical_inventory_digest(entries)
     counts = Counter(item["classification"] for item in items)
     return {
         "name": INVENTORY_NAME,
         "schema_version": 1,
         "recorded_utc_date": INVENTORY_DATE,
         "base_sha": INVENTORY_BASE_SHA,
-        "source_heads": {
-            "workspace": INVENTORY_BASE_SHA,
-            "fieldbook": heads["fieldbook"],
-            "nirnay": heads["nirnay"],
+        "source_heads": source_heads,
+        "snapshot_basis": {
+            "workspace_head_at_snapshot": INVENTORY_BASE_SHA,
+            "final_workspace_head": "OMITTED_SELF_REFERENCE",
+            "note": "Self-test fixture: the final head is omitted because of self-reference.",
         },
         "classification_values": list(INVENTORY_CLASSIFICATIONS),
         "facts": dict(INVENTORY_FACTS),
         "executables": items,
+        "discovery": discovery,
         "totals": {
             "executables": len(items),
             "by_classification": {c: counts.get(c, 0) for c in INVENTORY_CLASSIFICATIONS},
@@ -2093,7 +2359,7 @@ def inventory_fixture(heads: dict) -> dict:
             "freeze_unchanged": True,
             "rights_unchanged": True,
         },
-        "note": "Self-test inventory fixture; no rights, admission or gate change.",
+        "note": "Self-test inventory fixture; no rights, admission or gate change. Final head omitted: self-reference.",
     }
 
 
@@ -2613,6 +2879,60 @@ def self_test() -> dict:
         })
         restore_inventory_fixture()
 
+        # R0.1 negative cases: an absolute path, an escaping path, a stale
+        # binary name, and a discovered executable without a matching record.
+        broken_inventory = json.loads(original_inventory)
+        broken_inventory["executables"][0]["source_path"] = "/etc/passwd"
+        inventory_path.write_text(
+            json.dumps(broken_inventory, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-028",
+            "expect": "FAIL:INVENTORY_BAD_PATH",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
+        broken_inventory = json.loads(original_inventory)
+        broken_inventory["executables"][0]["source_path"] = "nirnay/../../../etc/passwd"
+        inventory_path.write_text(
+            json.dumps(broken_inventory, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-029",
+            "expect": "FAIL:INVENTORY_ESCAPE_PATH",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
+        broken_inventory = json.loads(original_inventory)
+        broken_inventory["executables"][0]["entry_point"] = "cargo run --bin paper_run"
+        inventory_path.write_text(
+            json.dumps(broken_inventory, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-030",
+            "expect": "FAIL:INVENTORY_STALE_BIN",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
+        broken_inventory = json.loads(original_inventory)
+        broken_inventory["discovery"]["entries"].pop(0)
+        inventory_path.write_text(
+            json.dumps(broken_inventory, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-031",
+            "expect": "FAIL:INVENTORY_UNMATCHED",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
     def classify(case: dict) -> bool:
         expect = case["expect"]
         result = case["result"]
@@ -2682,6 +3002,10 @@ def self_test() -> dict:
             "FAIL:INVENTORY_DIGEST": "inventory/index/sha256",
             "FAIL:INVENTORY_HEAD": "inventory/record/source_heads",
             "FAIL:INVENTORY_MULTI_CLASS": "inventory/executables/unique_classification",
+            "FAIL:INVENTORY_BAD_PATH": "inventory/source_path/safe",
+            "FAIL:INVENTORY_ESCAPE_PATH": "inventory/source_path/safe",
+            "FAIL:INVENTORY_STALE_BIN": "inventory/entry_point/target",
+            "FAIL:INVENTORY_UNMATCHED": "inventory/discovery/one_to_one",
         }
         if expect in inventory_expectations:
             return not result["ok"] and inventory_expectations[expect] in codes
