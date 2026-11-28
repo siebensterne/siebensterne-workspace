@@ -9,7 +9,7 @@
       "verification": {
         "status": "VERIFIED_AT_EXACT_HEADS",
         "fieldbook": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
-        "nirnay": "5dc0788dac3a45197d4cb66bf139e9d273dfdffb",
+        "nirnay": "b5f52117f105762179f8f3f67148d6ee7c20102f",
         "checker": "scripts/check_contracts.py --root .",
         "schema_version_constants": {
           "fieldbook": "SOURCE_EVENT_SCHEMA_VERSION = 1",
@@ -38,7 +38,7 @@
     "conformance_status": "BEHAVIOUR_VERIFIED",
     "observed_heads": {
       "fieldbook": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
-      "nirnay": "5dc0788dac3a45197d4cb66bf139e9d273dfdffb"
+      "nirnay": "b5f52117f105762179f8f3f67148d6ee7c20102f"
     },
     "test_counts": {
       "fieldbook": 1,
@@ -49,9 +49,13 @@
   "inventory": {
     "path": "contracts/executable-inventory-2026-11-29.json",
     "schema_version": 1,
-    "sha256": "47d5b544d3ee76c57fa2e8e35cac86bff527cc4d6306e67bd27a33eca7533750",
+    "sha256": "cc12b7e642de535cd71d2773088e823c5510af910bca644573f2d7eff286619f",
     "status": "INVENTORY_RECORDED_PENDING_OWNER_REVIEW",
-    "note": "Machine-readable executable inventory at the recorded heads. Recording does not grant rights, admit data, change gates or enable execution."
+    "note": "Machine-readable executable inventory at the recorded heads. Recording does not grant rights, admit data, change gates or enable execution.",
+    "supersedes": {
+      "sha256": "47d5b544d3ee76c57fa2e8e35cac86bff527cc4d6306e67bd27a33eca7533750",
+      "role": "SUPERSEDED"
+    }
   },
   "proposed_records": {
     "india-reference-migration-v1": {
@@ -68,5 +72,21 @@
     "scope": "point-in-time research and reference authority over frozen crates/india-reference",
     "record_ref": "CURRENT-STATE.json:residual_items:RRP-RESIDUAL-002",
     "reason": "crates/india-reference is frozen under RRP-004; experiments and datasets remain BLOCKED under the standing freeze."
+  },
+  "r0_final_status": {
+    "status": "RESOLVED_INVENTORY_HEAD_REBOUND",
+    "base_sha": "c40f84924a9f6dc3cf0a4fc470309e5e5057ede2",
+    "nirnay_head": "b5f52117f105762179f8f3f67148d6ee7c20102f",
+    "fieldbook_head": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
+    "verified_runs": {
+      "nirnay_CI": "46189897386",
+      "workspace_conformance": "46188004194",
+      "workspace_rights_refusal_gate": "46188004236",
+      "workspace_NDC": "46188004205"
+    },
+    "inventory_sha256": "cc12b7e642de535cd71d2773088e823c5510af910bca644573f2d7eff286619f",
+    "inventory_recorded_nirnay_head": "b5f52117f105762179f8f3f67148d6ee7c20102f",
+    "inventory_previous_sha256": "47d5b544d3ee76c57fa2e8e35cac86bff527cc4d6306e67bd27a33eca7533750",
+    "resolution": "Inventory source_heads.nirnay rebound under owner authorization; digest re-bound here; prior digest retained with role SUPERSEDED. No checker change."
   }
 }

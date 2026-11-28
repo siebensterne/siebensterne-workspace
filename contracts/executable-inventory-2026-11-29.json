@@ -6299,7 +6299,7 @@
   "scope": "Every binary, Python CLI, provider recorder, broker-facing program, research command, CI-invoked script and test-only executable in the three checkouts (Workspace, Fieldbook, Nirnay) at the recorded heads. Build scripts (build.rs) are excluded as host-only compilation helpers.",
   "source_heads": {
     "fieldbook": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
-    "nirnay": "5dc0788dac3a45197d4cb66bf139e9d273dfdffb",
+    "nirnay": "b5f52117f105762179f8f3f67148d6ee7c20102f",
     "workspace": "3799ce8edc7d85a66ae1d9ac8d7ad20cdacd679a"
   },
   "totals": {
