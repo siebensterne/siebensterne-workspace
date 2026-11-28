@@ -1,4 +1,4 @@
-name: M8 e2e paper path
+name: Rights-refusal NDC integration gate
 
 # REQUIRED, fail-closed gate. Builds the Fieldbook producer and the Nirnay
 # verifier from the exact commits recorded in CURRENT-STATE.json, runs abstract
@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   e2e-paper-path:
-    name: Deterministic producer/verifier, rights refusal and neutral adapter
+    name: producer-verifier rights refusal and neutral adapter
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -71,7 +71,7 @@ jobs:
         with:
           toolchain: 1.99.1
 
-      - name: Run required e2e paper path
+      - name: Run producer-verifier rights refusal and neutral adapter gate
         id: gate
         env:
           FIELDBOOK_SHA: ${{ steps.heads.outputs.fieldbook }}
@@ -90,7 +90,7 @@ jobs:
           fi
           printf 'gate_exit=%s\n' "$code" >> "$GITHUB_OUTPUT"
 
-      - name: Verify e2e evidence describes this run
+      - name: Verify rights-refusal evidence describes this run
         if: always()
         env:
           FIELDBOOK_SHA: ${{ steps.heads.outputs.fieldbook }}
@@ -160,7 +160,7 @@ jobs:
              end)
           ' "$result" >/dev/null
 
-      - name: Upload e2e paper path evidence
+      - name: Upload rights-refusal gate evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
