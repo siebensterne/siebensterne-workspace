@@ -139,6 +139,108 @@ REQUIRED_LINEAGE = (
     "recorded_utc_date",
 )
 
+MIGRATION_NAME = "india-reference-migration-v1"
+MIGRATION_STATUS = "PROPOSED_NOT_APPROVED"
+MIGRATION_FREEZE = "REMAINS_FROZEN_PENDING_APPROVAL"
+MIGRATION_P2_IDS = tuple(f"P2-{i:02d}" for i in range(1, 11))
+MIG_IDENTITY_LAYERS = ("economic_instrument_id", "venue_instrument_id", "contract_id")
+MIG_FORBIDDEN_HASH_FIELDS = ("instrument_symbol", "display_symbol", "product_code", "trading_symbol")
+MIG_DERIVATIVE_TERMS = ("expiry_ns", "strike_price", "option_type", "contract_terms_digest", "contract_terms_version")
+MIG_UNIVERSE_FIELDS = ("universe_id", "universe_revision", "selector_effective_from_ns", "selector_effective_to_ns", "explicit_historical_contract_ids", "roll_rule")
+MIG_INTERVAL_FIELDS = ("effective_from_ns", "effective_to_ns", "knowledge_from_ns", "knowledge_to_ns")
+MIG_BOUNDARY_CASES = (
+    "at_from",
+    "at_to",
+    "before_from_by_1ns",
+    "after_to_by_1ns",
+    "adjacent",
+    "overlap",
+    "gap",
+    "open_ended",
+    "retrospective_correction",
+)
+MIG_BOUNDARY_TEST_IDS = (
+    "BOUND-AT-FROM",
+    "BOUND-AT-TO",
+    "BOUND-BEFORE-FROM-1NS",
+    "BOUND-AFTER-TO-1NS",
+    "BOUND-ADJACENT",
+    "BOUND-OVERLAP",
+    "BOUND-GAP",
+    "BOUND-OPEN-ENDED",
+    "BOUND-RETROSPECTIVE-CORRECTION",
+)
+MIG_PRECEDENCE_FIELDS = (
+    "authority_id",
+    "authority_policy_revision",
+    "source_revision_id",
+    "source_revision_sequence",
+    "supersedes_revision_id",
+    "correction_reason",
+)
+MIG_KNOWLEDGE_FIELDS = (
+    "source_published_at",
+    "first_observed_at",
+    "first_ingested_at",
+    "validated_at",
+    "rights_verified_at",
+    "accepted_at",
+    "knowledge_available_at",
+    "recorded_at",
+)
+MIG_ADMISSION_CONTROLS = tuple(f for f in MIG_KNOWLEDGE_FIELDS if f != "knowledge_available_at")
+MIG_ACTION_TYPES = ("SPLIT", "BONUS", "DIVIDEND", "MERGER", "SPINOFF", "RIGHTS")
+MIG_ACTION_FIELDS = (
+    "action_id",
+    "instrument_id",
+    "currency",
+    "ex_date_ns",
+    "record_date_ns",
+    "payment_date_ns",
+    "adjustment_factor",
+    "methodology",
+    "calculation_version",
+    "source_revision_id",
+)
+MIG_CALENDAR_KEY = ("venue_id", "market_segment_id", "trading_date", "session_type", "calendar_revision_id")
+MIG_HOLIDAY_FIELDS = ("venue_id", "market_segment_id", "trading_date", "holiday_reason", "source_revision_id", "knowledge_from_ns")
+MIG_CHECKPOINT_FIELDS = (
+    "migration_id",
+    "batch_id",
+    "batch_sequence",
+    "input_manifest_digest",
+    "input_record_count",
+    "last_committed_source_key",
+    "parser_version",
+    "normalisation_version",
+    "reference_schema_version",
+    "rights_revision",
+    "output_manifest_digest",
+    "transaction_id",
+    "checkpoint_digest",
+)
+MIG_SELECTOR_FIELDS = (
+    "qualifying_monthly_contract",
+    "expiry_day_rule",
+    "roll_instant_ns",
+    "calendar_revision_id",
+    "liquidity_affects_selection",
+    "knowledge_time_only_inputs",
+    "gap_handling",
+    "listing_handling",
+    "universe_revision",
+)
+
+
+def list_has_fields(obj: object, key: str, fields: tuple[str, ...]) -> bool:
+    """True when obj[key] is a list naming every required field."""
+    if not isinstance(obj, dict):
+        return False
+    values = obj.get(key)
+    if not isinstance(values, list):
+        return False
+    return all(isinstance(value, str) and value in values for value in fields)
+
 
 def check(results: list[dict], ok: bool, code: str, detail: str) -> bool:
     results.append({"code": code, "status": "PASS" if ok else "FAIL", "detail": detail})
@@ -379,6 +481,353 @@ def verify_contracts(results: list[dict], root: Path) -> None:
             f"index/{name}/sha256",
             f"recorded={str(entry.get('sha256'))[:12]} actual={sha256_file(spec_path)[:12] if spec_path.is_file() else 'missing'}",
         )
+
+
+def verify_migration_record(results: list[dict], root: Path) -> None:
+    """Deterministically check the proposed P2 migration model and its digest binding.
+
+    These checks are deliberately appended after the structural snapshot in
+    verify(): they extend coverage without changing the pinned structural
+    check total used by the contract-conformance workflow. Nothing here
+    approves the record, admits data or changes a gate.
+    """
+    index, index_err = load_json(root / "contracts" / "contract-index.json")
+    entry = index.get("proposed_records", {}).get(MIGRATION_NAME) if isinstance(index, dict) else None
+    entry_ok = (
+        isinstance(entry, dict)
+        and entry.get("path") == f"contracts/{MIGRATION_NAME}.json"
+        and entry.get("schema_version") == 1
+        and entry.get("status") == MIGRATION_STATUS
+        and entry.get("code_freeze") == MIGRATION_FREEZE
+        and isinstance(entry.get("sha256"), str)
+        and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) is not None
+    )
+    check(results, entry_ok, "migration/index/entry", f"status={(entry or {}).get('status')!r}")
+    if not entry_ok:
+        return
+    assert isinstance(entry, dict)
+    path = root / entry["path"]
+    actual_digest = sha256_file(path) if path.is_file() else ""
+    check(
+        results,
+        actual_digest == entry["sha256"],
+        "migration/index/sha256",
+        f"recorded={entry['sha256'][:12]} actual={actual_digest[:12] or 'missing'}",
+    )
+    record, err = load_json(path)
+    check(results, err is None and isinstance(record, dict), "migration/record/parse", err or "parsed")
+    if err is not None or not isinstance(record, dict):
+        return
+    assert isinstance(record, dict)
+    check(
+        results,
+        record.get("name") == MIGRATION_NAME
+        and record.get("record_type") == "PROPOSED_P2_MIGRATION_RECORD"
+        and record.get("schema_version") == 1
+        and record.get("status") == MIGRATION_STATUS
+        and record.get("code_freeze") == MIGRATION_FREEZE
+        and record.get("design_only") is True
+        and (record.get("approval") or {}).get("approved") is False,
+        "migration/record/status_and_freeze",
+        f"status={record.get('status')!r} code_freeze={record.get('code_freeze')!r}",
+    )
+    gate = record.get("gate_impact", {})
+    frozen = record.get("frozen_scope", {})
+    check(
+        results,
+        gate.get("gate_statuses_changed") is False
+        and gate.get("overall_status") == "BLOCKED"
+        and list(gate.get("blocked_gates_unchanged") or []) == ["G4", "G5", "G9"]
+        and frozen.get("current_status") == "FROZEN_UNDER_RRP-004"
+        and frozen.get("unfrozen") is False
+        and frozen.get("code_change_authorized") is False,
+        "migration/record/gates_and_freeze_unchanged",
+        f"gates={gate.get('blocked_gates_unchanged')!r} unfrozen={frozen.get('unfrozen')!r}",
+    )
+
+    items = record.get("p2_items")
+    ids = tuple(item.get("id") for item in items if isinstance(item, dict)) if isinstance(items, list) else ()
+    check(
+        results,
+        isinstance(items, list)
+        and len(items) == 10
+        and ids == MIGRATION_P2_IDS
+        and all(item.get("status") == MIGRATION_STATUS for item in items),
+        "migration/record/ten_unapproved_items",
+        f"ids={ids}",
+    )
+    by_id = {item["id"]: item for item in items if isinstance(item, dict) and "id" in item}
+    models = {pid: (by_id.get(pid) or {}).get("proposed_model") for pid in MIGRATION_P2_IDS}
+    corrections = record.get("model_corrections")
+    check(results, isinstance(corrections, dict), "migration/corrections/object", "model_corrections present")
+    if not isinstance(corrections, dict):
+        return
+    assert isinstance(corrections, dict)
+    serialized = json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False).lower()
+
+    identity = corrections.get("identity", {})
+    definitions = identity.get("layer_definitions", {})
+    layers_ok = (
+        list(identity.get("layers") or []) == list(MIG_IDENTITY_LAYERS)
+        and all(isinstance(definitions.get(layer), dict) for layer in MIG_IDENTITY_LAYERS)
+        and all(
+            list_has_fields(definitions.get(layer), "stable_id_hash_fields", ("underlying_economic_key",))
+            or list_has_fields(definitions.get(layer), "stable_id_hash_fields", ("venue_id",))
+            or list_has_fields(definitions.get(layer), "stable_id_hash_fields", MIG_DERIVATIVE_TERMS)
+            for layer in MIG_IDENTITY_LAYERS
+        )
+        and all(
+            isinstance(definitions.get(layer, {}).get("successor_link"), str)
+            and isinstance(definitions.get(layer, {}).get("alias_link"), str)
+            for layer in MIG_IDENTITY_LAYERS
+        )
+    )
+    check(results, layers_ok, "migration/identity/layered_ids", f"layers={identity.get('layers')!r}")
+    hash_fields = [
+        field
+        for layer in MIG_IDENTITY_LAYERS
+        for field in (definitions.get(layer) or {}).get("stable_id_hash_fields", [])
+        if isinstance(field, str)
+    ]
+    forbidden = [field for field in MIG_FORBIDDEN_HASH_FIELDS if field in hash_fields]
+    check(
+        results,
+        not forbidden
+        and all(
+            all(field not in (definitions.get(layer) or {}).get("stable_id_hash_fields", [])
+                for field in MIG_FORBIDDEN_HASH_FIELDS)
+            for layer in MIG_IDENTITY_LAYERS
+        )
+        and "time-bounded alias" in serialized
+        and list_has_fields(models["P2-01"], "identity_layers", MIG_IDENTITY_LAYERS),
+        "migration/identity/no_mutable_symbol_hash",
+        f"forbidden_in_hash={forbidden}",
+    )
+    universe = identity.get("universe_selector", {})
+    check(
+        results,
+        list_has_fields(universe, "required_fields", MIG_UNIVERSE_FIELDS)
+        and universe.get("knowledge_time_only_inputs") is True
+        and list_has_fields(models["P2-01"], "universe_selector_required_fields", MIG_UNIVERSE_FIELDS),
+        "migration/identity/versioned_universe",
+        f"selector_fields={len(MIG_UNIVERSE_FIELDS)}",
+    )
+    check(
+        results,
+        list_has_fields(identity, "derivative_identity_terms", MIG_DERIVATIVE_TERMS)
+        and list_has_fields(models["P2-01"], "derivative_identity_terms", MIG_DERIVATIVE_TERMS),
+        "migration/identity/derivative_terms",
+        f"terms={len(MIG_DERIVATIVE_TERMS)}",
+    )
+
+    intervals = corrections.get("intervals", {})
+    nulls = intervals.get("null_handling", {})
+    matrix = {entry.get("id") for entry in corrections.get("test_matrix", []) if isinstance(entry, dict)}
+    check(
+        results,
+        list_has_fields(intervals, "required_fields", MIG_INTERVAL_FIELDS)
+        and list_has_fields(intervals, "applies_to", ("lifecycle_transitions", "revisions", "point_in_time_results"))
+        and "half-open" in serialized
+        and "exclusive" in serialized
+        and all(isinstance(nulls.get(key), str) and nulls[key] for key in MIG_INTERVAL_FIELDS)
+        and isinstance(intervals.get("correction_overlay"), str)
+        and "retrospective" in intervals["correction_overlay"],
+        "migration/intervals/semantics",
+        f"null_keys={sorted(nulls)}",
+    )
+    check(
+        results,
+        list_has_fields(intervals, "boundary_tests", MIG_BOUNDARY_CASES)
+        and set(MIG_BOUNDARY_TEST_IDS) <= matrix
+        and len(matrix) >= len(MIG_BOUNDARY_TEST_IDS),
+        "migration/intervals/boundary_tests",
+        f"missing={sorted(set(MIG_BOUNDARY_TEST_IDS) - matrix)}",
+    )
+    interval_items = {
+        "P2-02": "transition_record_fields",
+        "P2-06": "revision_fields",
+        "P2-10": "result_fields",
+    }
+    check(
+        results,
+        all(list_has_fields(models[pid], key, MIG_INTERVAL_FIELDS) for pid, key in interval_items.items()),
+        "migration/intervals/on_transitions_revisions_results",
+        f"items={sorted(interval_items)}",
+    )
+
+    precedence = corrections.get("revision_precedence", {})
+    check(
+        results,
+        list_has_fields(precedence, "binding_fields", MIG_PRECEDENCE_FIELDS)
+        and list_has_fields(models["P2-06"], "revision_fields", MIG_PRECEDENCE_FIELDS)
+        and list_has_fields(precedence, "forbidden_tie_breakers", ("arrival_order", "hash_order"))
+        and "precedence is total" not in serialized
+        and "total and deterministic" not in serialized,
+        "migration/precedence/binding_fields",
+        f"fields={len(MIG_PRECEDENCE_FIELDS)}",
+    )
+    check(
+        results,
+        precedence.get("order_kind") == "PARTIAL"
+        and precedence.get("incomparable_result") == "AMBIGUOUS"
+        and precedence.get("conflicting_result") == "AMBIGUOUS"
+        and precedence.get("no_total_order_claim") is True
+        and models["P2-06"].get("precedence_order_kind") == "PARTIAL"
+        and models["P2-06"].get("incomparable_result") == "AMBIGUOUS"
+        and models["P2-06"].get("conflicting_result") == "AMBIGUOUS"
+        and list_has_fields(models["P2-06"], "forbidden_tie_breakers", ("arrival_order", "hash_order")),
+        "migration/precedence/partial_order",
+        f"kind={precedence.get('order_kind')!r}",
+    )
+
+    knowledge = corrections.get("knowledge_availability", {})
+    axes = (models["P2-05"] or {}).get("time_axes", {})
+    check(
+        results,
+        list_has_fields(knowledge, "required_fields", MIG_KNOWLEDGE_FIELDS)
+        and isinstance(axes, dict)
+        and all(isinstance(axes.get(field), str) and axes[field] for field in MIG_KNOWLEDGE_FIELDS),
+        "migration/knowledge/availability_fields",
+        f"fields={len(MIG_KNOWLEDGE_FIELDS)}",
+    )
+    admission = str(knowledge.get("admission_rule", ""))
+    usable = str(knowledge.get("research_usable_time_rule", ""))
+    check(
+        results,
+        ">=" in admission
+        and "max" in admission
+        and all(field in admission for field in MIG_ADMISSION_CONTROLS)
+        and "knowledge_available_at" in usable
+        and knowledge.get("missing_control_policy") == "FAIL_CLOSED_NO_DEFAULT"
+        and list_has_fields(models["P2-05"], "required_admission_controls", MIG_ADMISSION_CONTROLS),
+        "migration/knowledge/admission_controls",
+        f"controls={len(MIG_ADMISSION_CONTROLS)}",
+    )
+
+    actions = corrections.get("corporate_actions", {})
+    schemas = actions.get("action_schemas", {})
+    item_schemas = (models["P2-03"] or {}).get("action_schemas", {})
+    check(
+        results,
+        list_has_fields(actions, "action_types", MIG_ACTION_TYPES)
+        and list_has_fields(models["P2-03"], "action_types", MIG_ACTION_TYPES)
+        and isinstance(schemas, dict)
+        and tuple(sorted(schemas)) == tuple(sorted(MIG_ACTION_TYPES))
+        and tuple(sorted(item_schemas)) == tuple(sorted(MIG_ACTION_TYPES))
+        and all(
+            isinstance(schemas.get(kind), list) and all(field in schemas[kind] for field in MIG_ACTION_FIELDS)
+            for kind in MIG_ACTION_TYPES
+        )
+        and all(
+            isinstance(item_schemas.get(kind), list) and all(field in item_schemas[kind] for field in MIG_ACTION_FIELDS)
+            for kind in MIG_ACTION_TYPES
+        ),
+        "migration/actions/typed_schemas",
+        f"types={sorted(schemas)}",
+    )
+    raw = actions.get("raw_observations", {})
+    check(
+        results,
+        raw.get("storage") == "separate append-only raw observation records"
+        and raw.get("link_field") == "raw_observation_digest"
+        and raw.get("rewrite_forbidden") is True
+        and isinstance((models["P2-03"] or {}).get("raw_observation_store"), str)
+        and "separately" in models["P2-03"]["raw_observation_store"],
+        "migration/actions/separate_raw_observations",
+        f"link={raw.get('link_field')!r}",
+    )
+
+    calendar = corrections.get("calendar_identity", {})
+    boundaries = calendar.get("session_boundary_classification", {})
+    check(
+        results,
+        list_has_fields(calendar, "calendar_key", MIG_CALENDAR_KEY)
+        and list_has_fields(models["P2-04"], "calendar_key", MIG_CALENDAR_KEY)
+        and list_has_fields(calendar, "revision_fields", MIG_INTERVAL_FIELDS)
+        and list_has_fields(models["P2-04"], "calendar_revision_fields", MIG_INTERVAL_FIELDS),
+        "migration/calendar/key_and_revisions",
+        f"key={MIG_CALENDAR_KEY}",
+    )
+    check(
+        results,
+        isinstance(boundaries, dict)
+        and boundaries.get("open_boundary") == "INCLUSIVE"
+        and boundaries.get("close_boundary") == "EXCLUSIVE"
+        and boundaries.get("unclassified") == "AMBIGUOUS"
+        and isinstance(calendar.get("special_sessions"), dict)
+        and list_has_fields(calendar.get("holidays", {}), "required_fields", MIG_HOLIDAY_FIELDS)
+        and calendar.get("holidays", {}).get("explicit_records_only") is True,
+        "migration/calendar/special_sessions_and_boundaries",
+        f"boundaries={boundaries!r}",
+    )
+
+    checkpoint = corrections.get("migration_checkpoint", {})
+    commit = str(checkpoint.get("idempotent_commit_rule", ""))
+    resume = str(checkpoint.get("verified_resume_rule", ""))
+    check(
+        results,
+        list_has_fields(checkpoint, "checkpoint_fields", MIG_CHECKPOINT_FIELDS)
+        and list_has_fields(models["P2-07"], "batch_fields", MIG_CHECKPOINT_FIELDS),
+        "migration/checkpoint/bound_fields",
+        f"fields={len(MIG_CHECKPOINT_FIELDS)}",
+    )
+    check(
+        results,
+        "checkpoint_digest" in str(checkpoint.get("checkpoint_digest_rule", ""))
+        and "at most once" in commit
+        and "transaction_id" in commit
+        and "verified" in resume.lower()
+        and all(
+            field in resume
+            for field in ("checkpoint_digest", "transaction_id", "output_manifest_digest", "last_committed_source_key")
+        ),
+        "migration/checkpoint/idempotent_resume",
+        f"resume_bound={all(field in resume for field in ('checkpoint_digest', 'transaction_id', 'output_manifest_digest', 'last_committed_source_key'))}",
+    )
+
+    selector = corrections.get("historical_near_month_selector", {})
+    check(
+        results,
+        list_has_fields(selector, "required_fields", MIG_SELECTOR_FIELDS)
+        and selector.get("liquidity_affects_selection") is False
+        and selector.get("knowledge_time_only_inputs") is True
+        and all(
+            isinstance(selector.get(field), str) and selector[field]
+            for field in ("qualifying_monthly_contract", "expiry_day_rule", "roll_instant_ns", "gap_handling", "listing_handling", "universe_revision")
+        )
+        and "AMBIGUOUS" in str(selector.get("gap_handling", ""))
+        and "AMBIGUOUS" in str(selector.get("ambiguity_policy", "")),
+        "migration/near_month/selector",
+        f"liquidity={selector.get('liquidity_affects_selection')!r}",
+    )
+
+    ambiguity = corrections.get("ambiguity_behaviour", {})
+    bindings = corrections.get("p2_item_ambiguity_bindings", {})
+    check(
+        results,
+        ambiguity.get("result_code") == "AMBIGUOUS"
+        and ambiguity.get("fail_closed") is True
+        and ambiguity.get("silent_default_allowed") is False
+        and isinstance(ambiguity.get("triggers"), list)
+        and bool(ambiguity["triggers"]),
+        "migration/ambiguity/behaviour",
+        f"code={ambiguity.get('result_code')!r} silent_default={ambiguity.get('silent_default_allowed')!r}",
+    )
+    check(
+        results,
+        isinstance(bindings, dict)
+        and all(
+            isinstance(bindings.get(pid), list) and bool(bindings[pid])
+            for pid in MIGRATION_P2_IDS
+        )
+        and all(
+            isinstance((models[pid] or {}).get("ambiguity_policy"), str)
+            and "AMBIGUOUS" in models[pid]["ambiguity_policy"]
+            for pid in MIGRATION_P2_IDS
+        ),
+        "migration/ambiguity/all_ten_items",
+        f"bindings={sorted(bindings)}",
+    )
 
 
 def verify_freeze(results: list[dict], root: Path) -> None:
@@ -1051,6 +1500,7 @@ def verify(
     verify_freeze(results, root)
     verify_sources(results, root)
     structural = list(results)
+    verify_migration_record(results, root)
     manifest_digest = verify_fixtures(results, root)
     behaviour_result = (
         verify_behaviour(results, root, manifest_digest, runner=runner, forced_target_dir=forced_target_dir)
@@ -1153,6 +1603,179 @@ def fixture_specs() -> dict[str, dict]:
     }
 
 
+def migration_record_fixture() -> dict:
+    """Minimal design-only record that satisfies verify_migration_record.
+
+    Used only by --self-test. It is identical in shape to the proposed record
+    and approves nothing, admits no data and changes no gate.
+    """
+    ambiguity = "AMBIGUOUS on conflict; no silent default."
+    actions = {
+        kind: ["action_id", "instrument_id", "currency", "ex_date_ns", "record_date_ns",
+               "payment_date_ns", "adjustment_factor", "methodology", "calculation_version",
+               "source_revision_id", f"{kind.lower()}_detail"]
+        for kind in MIG_ACTION_TYPES
+    }
+    layer_defs = {
+        "economic_instrument_id": {
+            "stable_id_hash_fields": ["economic_role", "underlying_economic_key", "settlement_currency"],
+            "forbidden_hash_fields": list(MIG_FORBIDDEN_HASH_FIELDS),
+            "successor_link": "successor_economic_instrument_id",
+            "alias_link": "alias_records",
+        },
+        "venue_instrument_id": {
+            "stable_id_hash_fields": ["venue_id", "market_segment_id", "listing_terms_digest"],
+            "forbidden_hash_fields": list(MIG_FORBIDDEN_HASH_FIELDS),
+            "successor_link": "successor_venue_instrument_id",
+            "alias_link": "venue_alias_records",
+        },
+        "contract_id": {
+            "stable_id_hash_fields": list(MIG_DERIVATIVE_TERMS),
+            "forbidden_hash_fields": list(MIG_FORBIDDEN_HASH_FIELDS),
+            "successor_link": "successor_contract_id",
+            "alias_link": "contract_alias_records",
+        },
+    }
+    items = []
+    for pid in MIGRATION_P2_IDS:
+        model: dict = {"ambiguity_policy": ambiguity}
+        if pid == "P2-01":
+            model.update({
+                "identity_layers": list(MIG_IDENTITY_LAYERS),
+                "universe_selector_required_fields": list(MIG_UNIVERSE_FIELDS),
+                "derivative_identity_terms": list(MIG_DERIVATIVE_TERMS),
+            })
+        elif pid == "P2-02":
+            model["transition_record_fields"] = list(MIG_INTERVAL_FIELDS)
+        elif pid == "P2-03":
+            model.update({
+                "action_types": list(MIG_ACTION_TYPES),
+                "action_schemas": actions,
+                "raw_observation_store": "raw observations stored separately, append-only",
+            })
+        elif pid == "P2-04":
+            model.update({
+                "calendar_key": list(MIG_CALENDAR_KEY),
+                "calendar_revision_fields": list(MIG_INTERVAL_FIELDS),
+            })
+        elif pid == "P2-05":
+            model["time_axes"] = {field: "UTC nanoseconds" for field in MIG_KNOWLEDGE_FIELDS}
+            model["required_admission_controls"] = list(MIG_ADMISSION_CONTROLS)
+        elif pid == "P2-06":
+            model.update({
+                "revision_fields": list(MIG_PRECEDENCE_FIELDS) + list(MIG_INTERVAL_FIELDS),
+                "precedence_order_kind": "PARTIAL",
+                "incomparable_result": "AMBIGUOUS",
+                "conflicting_result": "AMBIGUOUS",
+                "forbidden_tie_breakers": ["arrival_order", "hash_order", "insertion_order", "row_order"],
+            })
+        elif pid == "P2-07":
+            model["batch_fields"] = list(MIG_CHECKPOINT_FIELDS)
+        elif pid == "P2-10":
+            model["result_fields"] = list(MIG_INTERVAL_FIELDS)
+        items.append({"id": pid, "status": MIGRATION_STATUS, "proposed_model": model})
+    return {
+        "name": MIGRATION_NAME,
+        "schema_version": 1,
+        "record_type": "PROPOSED_P2_MIGRATION_RECORD",
+        "status": MIGRATION_STATUS,
+        "code_freeze": MIGRATION_FREEZE,
+        "design_only": True,
+        "approval": {"approved": False},
+        "gate_impact": {
+            "gate_statuses_changed": False,
+            "overall_status": "BLOCKED",
+            "blocked_gates_unchanged": ["G4", "G5", "G9"],
+        },
+        "frozen_scope": {
+            "current_status": "FROZEN_UNDER_RRP-004",
+            "unfrozen": False,
+            "code_change_authorized": False,
+        },
+        "p2_items": items,
+        "model_corrections": {
+            "identity": {
+                "layers": list(MIG_IDENTITY_LAYERS),
+                "layer_definitions": layer_defs,
+                "symbol_alias_rule": "Symbols are time-bounded aliases, never part of a stable-ID hash.",
+                "derivative_identity_terms": list(MIG_DERIVATIVE_TERMS),
+                "universe_selector": {
+                    "required_fields": list(MIG_UNIVERSE_FIELDS),
+                    "knowledge_time_only_inputs": True,
+                },
+            },
+            "intervals": {
+                "required_fields": list(MIG_INTERVAL_FIELDS),
+                "applies_to": ["lifecycle_transitions", "revisions", "point_in_time_results"],
+                "semantics": "half-open intervals: from inclusive, to exclusive",
+                "null_handling": {field: "null means open-ended" for field in MIG_INTERVAL_FIELDS},
+                "correction_overlay": "A retrospective correction appends a new revision.",
+                "boundary_tests": list(MIG_BOUNDARY_CASES),
+            },
+            "revision_precedence": {
+                "binding_fields": list(MIG_PRECEDENCE_FIELDS),
+                "order_kind": "PARTIAL",
+                "incomparable_result": "AMBIGUOUS",
+                "conflicting_result": "AMBIGUOUS",
+                "forbidden_tie_breakers": ["arrival_order", "hash_order", "insertion_order", "row_order"],
+                "no_total_order_claim": True,
+            },
+            "knowledge_availability": {
+                "required_fields": list(MIG_KNOWLEDGE_FIELDS),
+                "admission_rule": "knowledge_available_at >= max(" + ", ".join(MIG_ADMISSION_CONTROLS) + ")",
+                "research_usable_time_rule": "admitted when as_of_knowledge_ns >= knowledge_available_at",
+                "missing_control_policy": "FAIL_CLOSED_NO_DEFAULT",
+            },
+            "corporate_actions": {
+                "action_types": list(MIG_ACTION_TYPES),
+                "action_schemas": actions,
+                "raw_observations": {
+                    "storage": "separate append-only raw observation records",
+                    "link_field": "raw_observation_digest",
+                    "rewrite_forbidden": True,
+                },
+            },
+            "calendar_identity": {
+                "calendar_key": list(MIG_CALENDAR_KEY),
+                "revision_fields": list(MIG_INTERVAL_FIELDS),
+                "special_sessions": {"required_fields": ["session_id", "source_revision_id"]},
+                "session_boundary_classification": {
+                    "open_boundary": "INCLUSIVE",
+                    "close_boundary": "EXCLUSIVE",
+                    "unclassified": "AMBIGUOUS",
+                },
+                "holidays": {"required_fields": list(MIG_HOLIDAY_FIELDS), "explicit_records_only": True},
+            },
+            "migration_checkpoint": {
+                "checkpoint_fields": list(MIG_CHECKPOINT_FIELDS),
+                "checkpoint_digest_rule": "checkpoint_digest binds all checkpoint fields",
+                "idempotent_commit_rule": "commits at most once with transaction_id preserved",
+                "verified_resume_rule": "resume only from a verified checkpoint_digest, transaction_id, output_manifest_digest and last_committed_source_key",
+            },
+            "historical_near_month_selector": {
+                "required_fields": list(MIG_SELECTOR_FIELDS),
+                "qualifying_monthly_contract": "next scheduled monthly expiry by versioned contract identity",
+                "expiry_day_rule": "calendar revision expiry date or preceding session close",
+                "roll_instant_ns": "session close boundary in UTC nanoseconds",
+                "gap_handling": "AMBIGUOUS_NO_SELECTION",
+                "listing_handling": "unlisted qualifying contract returns AMBIGUOUS",
+                "universe_revision": "versioned selector revision",
+                "liquidity_affects_selection": False,
+                "knowledge_time_only_inputs": True,
+                "ambiguity_policy": "AMBIGUOUS on multiple qualifying contracts; no silent default.",
+            },
+            "ambiguity_behaviour": {
+                "result_code": "AMBIGUOUS",
+                "fail_closed": True,
+                "silent_default_allowed": False,
+                "triggers": ["overlap", "incomparable revisions", "checkpoint mismatch"],
+            },
+            "p2_item_ambiguity_bindings": {pid: [f"trigger-{pid}"] for pid in MIGRATION_P2_IDS},
+            "test_matrix": [{"id": tid, "case": tid, "expected": "deterministic"} for tid in MIG_BOUNDARY_TEST_IDS],
+        },
+    }
+
+
 def write_fixture_repo(path: Path, with_tokens: bool = True) -> str:
     path.mkdir(parents=True, exist_ok=True)
     lines = ["SOURCE_EVENT_ENVELOPE_SCHEMA_VERSION: u32 = 1"]
@@ -1204,6 +1827,14 @@ def self_test() -> dict:
             (root / "contracts" / f"{name}.json").write_text(
                 json.dumps(spec, sort_keys=True, separators=(",", ":")), encoding="utf-8"
             )
+        migration_path = root / "contracts" / f"{MIGRATION_NAME}.json"
+
+        def write_migration(record: dict) -> None:
+            migration_path.write_text(
+                json.dumps(record, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+            )
+
+        write_migration(migration_record_fixture())
 
         def fresh_index() -> dict:
             entries = {
@@ -1229,6 +1860,15 @@ def self_test() -> dict:
                     "sha256": fixture_digest,
                     "conformance_status": FIXTURE_STATUS_PENDING,
                     "note": "Conformance evidence only; not data admission, rights grant, collection or live execution.",
+                },
+                "proposed_records": {
+                    MIGRATION_NAME: {
+                        "path": f"contracts/{MIGRATION_NAME}.json",
+                        "schema_version": 1,
+                        "sha256": sha256_file(migration_path),
+                        "status": MIGRATION_STATUS,
+                        "code_freeze": MIGRATION_FREEZE,
+                    }
                 },
                 "blocked_research": {"status": "BLOCKED"},
             }
@@ -1519,6 +2159,48 @@ def self_test() -> dict:
         restore_fixtures()
         cases.append({"id": "SELF-019", "expect": "PASS", "result": verify(root)})
 
+        # Proposed-record corrections: delete a required identity layer, break
+        # the partial-order claim and break the digest binding. Each negative
+        # case rebinds only what is needed so the named check is the sole
+        # failure. The original SELF-001..SELF-019 cases are unchanged.
+        def restore_migration() -> None:
+            write_migration(migration_record_fixture())
+            write_index(fresh_index())
+
+        broken = migration_record_fixture()
+        del broken["model_corrections"]["identity"]["layer_definitions"]["venue_instrument_id"]
+        write_migration(broken)
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-020",
+            "expect": "FAIL:MIGRATION_SCHEMA",
+            "result": verify(root),
+        })
+        restore_migration()
+
+        broken = migration_record_fixture()
+        broken["model_corrections"]["revision_precedence"]["order_kind"] = "TOTAL"
+        write_migration(broken)
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-021",
+            "expect": "FAIL:MIGRATION_PRECEDENCE",
+            "result": verify(root),
+        })
+        restore_migration()
+
+        broken = migration_record_fixture()
+        broken["model_corrections"]["test_matrix"].append(
+            {"id": "EXTRA-BOUNDARY", "case": "extra", "expected": "ignored"}
+        )
+        write_migration(broken)
+        cases.append({
+            "id": "SELF-022",
+            "expect": "FAIL:MIGRATION_DIGEST",
+            "result": verify(root),
+        })
+        restore_migration()
+
     def classify(case: dict) -> bool:
         expect = case["expect"]
         result = case["result"]
@@ -1560,6 +2242,12 @@ def self_test() -> dict:
                 and "fixture/manifest/files" in codes
                 and "fixture/coverage/P13-INT-SCHEMA" in codes
             )
+        if expect == "FAIL:MIGRATION_SCHEMA":
+            return not result["ok"] and "migration/identity/layered_ids" in codes
+        if expect == "FAIL:MIGRATION_PRECEDENCE":
+            return not result["ok"] and "migration/precedence/partial_order" in codes
+        if expect == "FAIL:MIGRATION_DIGEST":
+            return not result["ok"] and "migration/index/sha256" in codes
         if expect == "FAIL:EXTRA_FIXTURE":
             allowlist_failed = any(
                 c["status"] == "FAIL"
