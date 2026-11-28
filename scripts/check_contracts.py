@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 SPEC_NAMES = (
@@ -231,6 +232,56 @@ MIG_SELECTOR_FIELDS = (
     "universe_revision",
 )
 
+# R0 executable inventory. These checks are appended after the pinned
+# structural snapshot so the existing 65 structural checks and all existing
+# self-test / normal / behaviour checks are preserved. Inventory evidence
+# grants no rights, admits no data and changes no gate.
+INVENTORY_NAME = "executable-inventory-2026-11-29"
+INVENTORY_STATUS = "INVENTORY_RECORDED_PENDING_OWNER_REVIEW"
+INVENTORY_DATE = "2026-11-29"
+INVENTORY_BASE_SHA = "3799ce8edc7d85a66ae1d9ac8d7ad20cdacd679a"
+INVENTORY_CLASSIFICATIONS = (
+    "PRODUCTION_CANDIDATE",
+    "SIMULATION_ONLY",
+    "TEST_ONLY",
+    "RESEARCH_ONLY",
+    "VERIFICATION_ONLY",
+    "RETIRED",
+    "BLOCKED",
+)
+INVENTORY_REQUIRED_FIELDS = (
+    "name",
+    "repository",
+    "source_path",
+    "entry_point",
+    "runtime_dependencies",
+    "data_origin",
+    "rights_requirement",
+    "storage_target",
+    "side_effects",
+    "execution_mode",
+    "production_status",
+    "test_status",
+    "owner",
+    "classification",
+    "synthetic_or_test_double",
+    "risk_note",
+)
+INVENTORY_FACTS = {
+    "fieldbook_provider_connector": "NO_CONCRETE_PROVIDER_CONNECTOR",
+    "apps_paper_runner": "SIMULATION_ONLY_STARTUP_INTEGRATION_BOUNDARY",
+    "paper_engine_run": "SIMULATION_ONLY_PENDING_ADMISSION_AND_STRATEGY",
+    "simulated_broker": "TEST_ONLY_DETERMINISTIC_DOUBLE",
+    "upstox_fyers_recorders": "PROTOTYPE_BLOCKED_PENDING_RIGHTS",
+    "kite_ops": "VERIFICATION_ONLY_ORDER_PLACEMENT_HARD_DISABLED",
+    "workspace_e2e": "VERIFICATION_ONLY_RIGHTS_REFUSAL_GATE",
+    "rights_state": "UNKNOWN",
+    "provider_collection": "DISABLED",
+    "live_execution": "DISABLED",
+    "dataset_admitted": False,
+    "synthetic_market_shaped_tests": "RETIRED_UNDER_D11",
+}
+
 
 def list_has_fields(obj: object, key: str, fields: tuple[str, ...]) -> bool:
     """True when obj[key] is a list naming every required field."""
@@ -260,6 +311,20 @@ def load_json(path: Path) -> tuple[object | None, str | None]:
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def load_inventory(path: Path) -> tuple[object | None, str | None]:
+    """Strictly parse the inventory: a repeated member fails closed."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return None, f"read failed: {exc.__class__.__name__}"
+    try:
+        return parse_strict_json(text), None
+    except DuplicateMember as exc:
+        return None, f"duplicate member: {exc.member}"
+    except (UnicodeDecodeError, ValueError) as exc:
+        return None, f"parse failed: {exc.__class__.__name__}"
 
 
 def git(repo: Path, *args: str) -> tuple[int, str]:
@@ -1489,6 +1554,189 @@ def verify_behaviour(
     }
 
 
+def inventory_field_ok(record: dict, key: str) -> bool:
+    value = record.get(key)
+    if key in ("runtime_dependencies", "side_effects"):
+        return isinstance(value, list) and all(isinstance(item, str) and item for item in value) and (bool(value) if key == "side_effects" else True)
+    if key == "synthetic_or_test_double":
+        return isinstance(value, bool)
+    if key == "risk_note":
+        return isinstance(value, str)
+    return isinstance(value, str) and bool(value.strip())
+
+
+def verify_inventory(results: list[dict], root: Path) -> None:
+    """Validate the R0 executable inventory without changing any gate."""
+    index, index_err = load_json(root / "contracts" / "contract-index.json")
+    entry = index.get("inventory") if isinstance(index, dict) else None
+    entry_ok = (
+        isinstance(entry, dict)
+        and entry.get("path") == f"contracts/{INVENTORY_NAME}.json"
+        and entry.get("schema_version") == 1
+        and entry.get("status") == INVENTORY_STATUS
+        and isinstance(entry.get("sha256"), str)
+        and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) is not None
+    )
+    check(results, entry_ok, "inventory/index/entry", f"status={(entry or {}).get('status')!r}")
+    if not entry_ok:
+        return
+    assert isinstance(entry, dict)
+    path = root / entry["path"]
+    actual_digest = sha256_file(path) if path.is_file() else ""
+    check(
+        results,
+        actual_digest == entry["sha256"],
+        "inventory/index/sha256",
+        f"recorded={entry['sha256'][:12]} actual={actual_digest[:12] or 'missing'}",
+    )
+
+    inventory, inv_err = load_inventory(path)
+    check(results, inv_err is None and isinstance(inventory, dict), "inventory/record/parse", inv_err or "strictly parsed")
+    if inv_err is not None or not isinstance(inventory, dict):
+        return
+    assert isinstance(inventory, dict)
+    check(
+        results,
+        inventory.get("name") == INVENTORY_NAME
+        and inventory.get("schema_version") == 1
+        and inventory.get("recorded_utc_date") == INVENTORY_DATE
+        and inventory.get("base_sha") == INVENTORY_BASE_SHA,
+        "inventory/record/identity",
+        f"name={inventory.get('name')!r} base_sha={str(inventory.get('base_sha'))[:12]}",
+    )
+
+    state, _ = load_json(root / "CURRENT-STATE.json")
+    recorded_heads = state.get("source_heads_at_record_time", {}) if isinstance(state, dict) else {}
+    heads = inventory.get("source_heads")
+    heads_ok = (
+        isinstance(heads, dict)
+        and heads.get("workspace") == INVENTORY_BASE_SHA
+        and all(
+            isinstance(heads.get(repo), str)
+            and re.fullmatch(r"[0-9a-f]{40}", heads[repo]) is not None
+            and heads.get(repo) == (recorded_heads.get(repo) if isinstance(recorded_heads, dict) else None)
+            for repo in ("fieldbook", "nirnay")
+        )
+    )
+    check(
+        results,
+        heads_ok,
+        "inventory/record/source_heads",
+        f"workspace={str((heads or {}).get('workspace'))[:12]} fieldbook={str((heads or {}).get('fieldbook'))[:12]} nirnay={str((heads or {}).get('nirnay'))[:12]}",
+    )
+
+    check(
+        results,
+        tuple(inventory.get("classification_values") or ()) == INVENTORY_CLASSIFICATIONS,
+        "inventory/schema/classification_values",
+        f"values={inventory.get('classification_values')!r}",
+    )
+
+    items = inventory.get("executables")
+    list_ok = isinstance(items, list) and bool(items)
+    check(results, list_ok, "inventory/executables/list", f"records={len(items) if isinstance(items, list) else 0}")
+    if not list_ok:
+        return
+    assert isinstance(items, list)
+    records = [item for item in items if isinstance(item, dict)]
+    fields_ok = len(records) == len(items) and all(
+        all(inventory_field_ok(record, key) for key in INVENTORY_REQUIRED_FIELDS) for record in records
+    )
+    check(
+        results,
+        fields_ok,
+        "inventory/executables/required_fields",
+        f"complete={sum(all(inventory_field_ok(r, k) for k in INVENTORY_REQUIRED_FIELDS) for r in records)}/{len(items)}",
+    )
+    identities = [(r.get("name"), r.get("repository"), r.get("source_path")) for r in records]
+    classifications_ok = all(
+        isinstance(r.get("classification"), str) and r.get("classification") in INVENTORY_CLASSIFICATIONS for r in records
+    )
+    check(
+        results,
+        classifications_ok and len(identities) == len(set(identities)),
+        "inventory/executables/unique_classification",
+        f"invalid={sum(1 for r in records if r.get('classification') not in INVENTORY_CLASSIFICATIONS)} duplicates={len(identities) - len(set(identities))}",
+    )
+    risk_ok = all(
+        bool(r.get("risk_note"))
+        for r in records
+        if r.get("synthetic_or_test_double") or r.get("classification") in ("SIMULATION_ONLY", "TEST_ONLY")
+    )
+    check(results, risk_ok, "inventory/executables/risk_notes", "risk note required for synthetic data and test doubles")
+
+    facts = inventory.get("facts")
+    facts_ok = isinstance(facts, dict) and all(facts.get(key) == value for key, value in INVENTORY_FACTS.items())
+    check(results, facts_ok, "inventory/facts/blocked_rights", f"fact_keys={len(facts) if isinstance(facts, dict) else 0}")
+
+    def matching(*needles: str) -> list[dict]:
+        return [
+            r for r in records
+            if any(needle in str(r.get("name", "")) or needle in str(r.get("source_path", "")) for needle in needles)
+        ]
+
+    paper_runner = matching("apps/paper-runner/src/bin/paper_run.rs")
+    paper_engine = matching("paper-engine-run")
+    simulated_broker = matching("SimulatedBroker")
+    upstox_recorder = matching("upstox_recorder.rs")
+    fyers_recorder = matching("fyers_recorder.cli:main", "src/fyers_recorder/cli.py")
+    kite_ops = matching("kite_ops.cli:main", "src/kite_ops/cli.py")
+    e2e_gate = matching("scripts/e2e_paper_path.sh")
+
+    def classes_ok(found: list[dict], allowed: tuple[str, ...]) -> bool:
+        return bool(found) and all(r.get("classification") in allowed for r in found)
+
+    def prototypes_blocked(found: list[dict]) -> bool:
+        return bool(found) and all(
+            r.get("classification") == "BLOCKED" and "PROTOTYPE" in str(r.get("production_status", "")) for r in found
+        )
+
+    known_ok = (
+        classes_ok(paper_runner, ("SIMULATION_ONLY", "RETIRED"))
+        and classes_ok(paper_engine, ("SIMULATION_ONLY", "VERIFICATION_ONLY"))
+        and classes_ok(simulated_broker, ("TEST_ONLY",))
+        and prototypes_blocked(upstox_recorder)
+        and prototypes_blocked(fyers_recorder)
+        and classes_ok(kite_ops, ("VERIFICATION_ONLY",))
+        and all(r.get("order_placement") == "HARD_DISABLED" for r in kite_ops)
+        and classes_ok(e2e_gate, ("VERIFICATION_ONLY",))
+        and all(r.get("rights_gate") == "REJECT_RIGHTS_EVIDENCE" for r in e2e_gate)
+    )
+    check(results, known_ok, "inventory/executables/known_programs", "paper-runner, paper-engine-run, SimulatedBroker, recorders, kite-ops and e2e gate")
+
+    connectors = [
+        r for r in records
+        if r.get("repository") == "fieldbook"
+        and "connector" in (str(r.get("name", "")) + " " + str(r.get("source_path", ""))).lower()
+        and r.get("classification") == "PRODUCTION_CANDIDATE"
+    ]
+    check(results, not connectors, "inventory/executables/no_fieldbook_connector", f"production_connectors={len(connectors)}")
+
+    gate = inventory.get("gate_impact")
+    gate_ok = (
+        isinstance(gate, dict)
+        and gate.get("gate_statuses_changed") is False
+        and gate.get("overall_status") == "BLOCKED"
+        and list(gate.get("blocked_gates_unchanged") or []) == ["G4", "G5", "G9"]
+        and gate.get("freeze_unchanged") is True
+        and gate.get("rights_unchanged") is True
+    )
+    check(results, gate_ok, "inventory/gate_impact/unchanged", f"overall={(gate or {}).get('overall_status')!r}")
+
+    counts = Counter(
+        r.get("classification") if isinstance(r.get("classification"), str) else "<invalid>" for r in records
+    )
+    totals = inventory.get("totals")
+    totals_ok = (
+        isinstance(totals, dict)
+        and totals.get("executables") == len(items)
+        and totals.get("by_classification") == {c: counts.get(c, 0) for c in INVENTORY_CLASSIFICATIONS}
+        and isinstance(totals.get("by_repository"), dict)
+        and totals["by_repository"] == dict(Counter(r.get("repository") for r in records))
+    )
+    check(results, totals_ok, "inventory/totals", f"records={len(items)}")
+
+
 def verify(
     root: Path,
     behaviour: bool = False,
@@ -1502,6 +1750,7 @@ def verify(
     structural = list(results)
     verify_migration_record(results, root)
     manifest_digest = verify_fixtures(results, root)
+    verify_inventory(results, root)
     behaviour_result = (
         verify_behaviour(results, root, manifest_digest, runner=runner, forced_target_dir=forced_target_dir)
         if behaviour else None
@@ -1776,6 +2025,78 @@ def migration_record_fixture() -> dict:
     }
 
 
+def inventory_fixture(heads: dict) -> dict:
+    """Minimal design-only inventory that satisfies verify_inventory.
+
+    Used only by --self-test. It records no real executable, grants no right,
+    admits no data and changes no gate.
+    """
+
+    def rec(name: str, repo: str, path: str, cls: str, **overrides: object) -> dict:
+        synthetic = cls in ("SIMULATION_ONLY", "TEST_ONLY")
+        item = {
+            "name": name,
+            "repository": repo,
+            "source_path": path,
+            "entry_point": "fixture-entry",
+            "runtime_dependencies": ["python 3.12 (stdlib)"],
+            "data_origin": "synthetic self-test fixture",
+            "rights_requirement": "NONE (no rights-controlled data)",
+            "storage_target": "none",
+            "side_effects": ["self-test fixture; no external side effects"],
+            "execution_mode": "ON_DEMAND_CLI",
+            "production_status": "FIXTURE_NOT_PRODUCTION",
+            "test_status": "NONE",
+            "owner": "self-test",
+            "classification": cls,
+            "synthetic_or_test_double": synthetic,
+            "risk_note": "Synthetic self-test fixture; not rights evidence or market data." if synthetic else "",
+        }
+        item.update(overrides)
+        return item
+
+    items = [
+        rec("apps/paper-runner (paper_run)", "nirnay", "apps/paper-runner/src/bin/paper_run.rs", "SIMULATION_ONLY"),
+        rec("paper-engine-run", "nirnay", "crates/paper-engine/src/bin/paper_run.rs", "SIMULATION_ONLY"),
+        rec("SimulatedBroker", "nirnay", "crates/broker-adapter/src/simulator.rs", "TEST_ONLY"),
+        rec("upstox-recorder", "nirnay", "apps/upstox-tools/src/bin/upstox_recorder.rs", "BLOCKED", production_status="PROTOTYPE_BLOCKED_PENDING_RIGHTS"),
+        rec("nirnay-fyers-recorder", "nirnay", "apps/fyers-recorder/src/fyers_recorder/cli.py", "BLOCKED", production_status="PROTOTYPE_BLOCKED_PENDING_RIGHTS"),
+        rec("nirnay-kite", "nirnay", "apps/kite-ops/src/kite_ops/cli.py", "VERIFICATION_ONLY", order_placement="HARD_DISABLED"),
+        rec("e2e-paper-path-gate", "siebensterne-workspace", "scripts/e2e_paper_path.sh", "VERIFICATION_ONLY", rights_gate="REJECT_RIGHTS_EVIDENCE"),
+        rec("fieldbook", "fieldbook", "src/main.rs", "PRODUCTION_CANDIDATE"),
+        rec("cost-cli", "nirnay", "apps/cost-cli/src/main.rs", "RESEARCH_ONLY"),
+        rec("retired-fixture", "nirnay", "tests/retired.rs", "RETIRED"),
+    ]
+    counts = Counter(item["classification"] for item in items)
+    return {
+        "name": INVENTORY_NAME,
+        "schema_version": 1,
+        "recorded_utc_date": INVENTORY_DATE,
+        "base_sha": INVENTORY_BASE_SHA,
+        "source_heads": {
+            "workspace": INVENTORY_BASE_SHA,
+            "fieldbook": heads["fieldbook"],
+            "nirnay": heads["nirnay"],
+        },
+        "classification_values": list(INVENTORY_CLASSIFICATIONS),
+        "facts": dict(INVENTORY_FACTS),
+        "executables": items,
+        "totals": {
+            "executables": len(items),
+            "by_classification": {c: counts.get(c, 0) for c in INVENTORY_CLASSIFICATIONS},
+            "by_repository": dict(Counter(item["repository"] for item in items)),
+        },
+        "gate_impact": {
+            "gate_statuses_changed": False,
+            "overall_status": "BLOCKED",
+            "blocked_gates_unchanged": ["G4", "G5", "G9"],
+            "freeze_unchanged": True,
+            "rights_unchanged": True,
+        },
+        "note": "Self-test inventory fixture; no rights, admission or gate change.",
+    }
+
+
 def write_fixture_repo(path: Path, with_tokens: bool = True) -> str:
     path.mkdir(parents=True, exist_ok=True)
     lines = ["SOURCE_EVENT_ENVELOPE_SCHEMA_VERSION: u32 = 1"]
@@ -1870,11 +2191,26 @@ def self_test() -> dict:
                         "code_freeze": MIGRATION_FREEZE,
                     }
                 },
+                "inventory": {
+                    "path": f"contracts/{INVENTORY_NAME}.json",
+                    "schema_version": 1,
+                    "sha256": sha256_file(root / "contracts" / f"{INVENTORY_NAME}.json"),
+                    "status": INVENTORY_STATUS,
+                },
                 "blocked_research": {"status": "BLOCKED"},
             }
 
+        inventory_path = root / "contracts" / f"{INVENTORY_NAME}.json"
+
+        def write_inventory(source_heads: dict) -> None:
+            inventory_path.write_text(
+                json.dumps(inventory_fixture(source_heads), sort_keys=True, separators=(",", ":")),
+                encoding="utf-8",
+            )
+
         def write_state(state: dict) -> None:
             state_path.write_text(json.dumps(state, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+            write_inventory(state["source_heads_at_record_time"])
 
         def write_index(index: dict) -> None:
             index_path.write_text(json.dumps(index, sort_keys=True, separators=(",", ":")), encoding="utf-8")
@@ -2201,6 +2537,82 @@ def self_test() -> dict:
         })
         restore_migration()
 
+        # Inventory negatives: a repeated classification member, a missing
+        # required field, digest drift, a wrong source head and a record with
+        # more than one classification. Each restores the fixture afterwards
+        # so the five new cases are independent of SELF-001..SELF-022.
+        def restore_inventory_fixture() -> None:
+            write_inventory(base_state["source_heads_at_record_time"])
+            write_index(fresh_index())
+
+        restore_inventory_fixture()
+        original_inventory = inventory_path.read_text(encoding="utf-8")
+
+        inventory_path.write_text(
+            original_inventory.replace(
+                '"classification":"SIMULATION_ONLY"',
+                '"classification":"SIMULATION_ONLY","classification":"TEST_ONLY"',
+                1,
+            ),
+            encoding="utf-8",
+        )
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-023",
+            "expect": "FAIL:INVENTORY_DUP_CLASS",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
+        broken_inventory = json.loads(original_inventory)
+        del broken_inventory["executables"][0]["owner"]
+        inventory_path.write_text(
+            json.dumps(broken_inventory, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-024",
+            "expect": "FAIL:INVENTORY_MISSING_FIELD",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
+        drifted_index = fresh_index()
+        drifted_index["inventory"]["sha256"] = "0" * 64
+        write_index(drifted_index)
+        cases.append({
+            "id": "SELF-025",
+            "expect": "FAIL:INVENTORY_DIGEST",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
+        broken_inventory = json.loads(original_inventory)
+        broken_inventory["source_heads"]["nirnay"] = "0" * 40
+        inventory_path.write_text(
+            json.dumps(broken_inventory, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-026",
+            "expect": "FAIL:INVENTORY_HEAD",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
+        broken_inventory = json.loads(original_inventory)
+        broken_inventory["executables"][0]["classification"] = ["SIMULATION_ONLY", "TEST_ONLY"]
+        inventory_path.write_text(
+            json.dumps(broken_inventory, sort_keys=True, separators=(",", ":")), encoding="utf-8"
+        )
+        write_index(fresh_index())
+        cases.append({
+            "id": "SELF-027",
+            "expect": "FAIL:INVENTORY_MULTI_CLASS",
+            "result": verify(root),
+        })
+        restore_inventory_fixture()
+
     def classify(case: dict) -> bool:
         expect = case["expect"]
         result = case["result"]
@@ -2264,6 +2676,15 @@ def self_test() -> dict:
                 and needle in c["detail"]
                 for c in result["checks"]
             )
+        inventory_expectations = {
+            "FAIL:INVENTORY_DUP_CLASS": "inventory/record/parse",
+            "FAIL:INVENTORY_MISSING_FIELD": "inventory/executables/required_fields",
+            "FAIL:INVENTORY_DIGEST": "inventory/index/sha256",
+            "FAIL:INVENTORY_HEAD": "inventory/record/source_heads",
+            "FAIL:INVENTORY_MULTI_CLASS": "inventory/executables/unique_classification",
+        }
+        if expect in inventory_expectations:
+            return not result["ok"] and inventory_expectations[expect] in codes
         return False
 
     passed = sum(classify(c) for c in cases)
