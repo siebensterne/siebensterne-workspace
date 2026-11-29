@@ -427,6 +427,12 @@
         "target_kind": "python-script:tests/test_naming_gate.py"
       },
       {
+        "entry_point": "cargo run --bin sbe-gen",
+        "repository": "fieldbook",
+        "source_path": "tools/sbe-gen/src/main.rs",
+        "target_kind": "cargo:bin:sbe-gen"
+      },
+      {
         "entry_point": "cargo run --bin xtask",
         "repository": "fieldbook",
         "source_path": "xtask/src/main.rs",
@@ -737,6 +743,12 @@
         "repository": "nirnay",
         "source_path": "crates/market-kernel/tests/replay.rs",
         "target_kind": "cargo:test:replay"
+      },
+      {
+        "entry_point": "cargo test --test sequence_reference_guard",
+        "repository": "nirnay",
+        "source_path": "crates/market-kernel/tests/sequence_reference_guard.rs",
+        "target_kind": "cargo:test:sequence_reference_guard"
       },
       {
         "entry_point": "cargo run --bin numeric_driver",
@@ -1201,6 +1213,12 @@
         "target_kind": "shell:scripts/assurance/upgrade.sh"
       },
       {
+        "entry_point": "python3 scripts/check_cargo_graph.py",
+        "repository": "nirnay",
+        "source_path": "scripts/check_cargo_graph.py",
+        "target_kind": "python-script:scripts/check_cargo_graph.py"
+      },
+      {
         "entry_point": "python3 scripts/check_code_digest.py",
         "repository": "nirnay",
         "source_path": "scripts/check_code_digest.py",
@@ -1343,6 +1361,12 @@
         "repository": "nirnay",
         "source_path": "scripts/supply_chain.py",
         "target_kind": "python-script:scripts/supply_chain.py"
+      },
+      {
+        "entry_point": "python3 scripts/test_check_cargo_graph.py (pytest)",
+        "repository": "nirnay",
+        "source_path": "scripts/test_check_cargo_graph.py",
+        "target_kind": "python-script:scripts/test_check_cargo_graph.py"
       },
       {
         "entry_point": "python3 scripts/test_check_generated_paths.py (pytest)",
@@ -1496,17 +1520,17 @@
       }
     ],
     "method": "cargo metadata --no-deps + pyproject console scripts + executable scripts + CI/release entry points",
-    "sha256": "7a197ca8e272544bd7a0a63a9d9d07bbafedc4d6def65b14196888d0286640ce",
+    "sha256": "0bc547ab2ab29a3dfb0e080edf006f89a8934babc78c25b0596d452e2422dad5",
     "source_heads": {
       "fieldbook": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
-      "nirnay": "b5f52117f105762179f8f3f67148d6ee7c20102f",
+      "nirnay": "613a2f875f93124cf059e740e0cbe81bf61840c3",
       "workspace": "3799ce8edc7d85a66ae1d9ac8d7ad20cdacd679a"
     },
     "summary": {
       "cargo": {
         "fieldbook": {
           "bench": 2,
-          "bin": 3,
+          "bin": 4,
           "lib": 1,
           "test": 16
         },
@@ -1514,7 +1538,7 @@
           "bench": 2,
           "bin": 16,
           "lib": 26,
-          "test": 56
+          "test": 57
         }
       },
       "python_console": 4,
@@ -3274,6 +3298,32 @@
     {
       "classification": "VERIFICATION_ONLY",
       "data_origin": "local crate inputs only; no provider contact",
+      "entry_point": "cargo run --bin sbe-gen",
+      "execution_mode": "ON_DEMAND_CLI",
+      "name": "sbe-gen",
+      "owner": "fieldbook:sbe-gen",
+      "production_status": "NOT_PRODUCTION",
+      "repository": "fieldbook",
+      "rights_requirement": "NONE (no rights-controlled data)",
+      "risk_note": "",
+      "runtime_dependencies": [
+        "rustc/cargo 1.99.1",
+        "ergo-sbe",
+        "indexmap",
+        "serde",
+        "serde_yaml_ng"
+      ],
+      "side_effects": [
+        "executes bin target in-process; no network provider contact"
+      ],
+      "source_path": "tools/sbe-gen/src/main.rs",
+      "storage_target": "temporary/local artifact directory",
+      "synthetic_or_test_double": false,
+      "test_status": "NONE"
+    },
+    {
+      "classification": "VERIFICATION_ONLY",
+      "data_origin": "local crate inputs only; no provider contact",
       "entry_point": "cargo run --bin xtask",
       "execution_mode": "ON_DEMAND_CLI",
       "name": "xtask",
@@ -4714,6 +4764,36 @@
         "compiles and runs an isolated integration test binary"
       ],
       "source_path": "crates/market-kernel/tests/replay.rs",
+      "storage_target": "temporary/local artifact directory",
+      "synthetic_or_test_double": true,
+      "test_status": "TEST_ONLY"
+    },
+    {
+      "classification": "TEST_ONLY",
+      "data_origin": "local crate inputs only; no provider contact",
+      "entry_point": "cargo test --test sequence_reference_guard",
+      "execution_mode": "IN_PROCESS_TEST",
+      "name": "sequence_reference_guard",
+      "owner": "nirnay:market-kernel",
+      "production_status": "NOT_PRODUCTION",
+      "repository": "nirnay",
+      "rights_requirement": "NONE (no rights-controlled data)",
+      "risk_note": "Test/benchmark/example harness only; synthetic inputs and test doubles are not rights-approved data or alpha evidence.",
+      "runtime_dependencies": [
+        "rustc/cargo 1.99.1",
+        "anyhow",
+        "clap",
+        "market-book",
+        "market-event",
+        "market-types",
+        "serde",
+        "serde_json",
+        "sha2"
+      ],
+      "side_effects": [
+        "compiles and runs an isolated integration test binary"
+      ],
+      "source_path": "crates/market-kernel/tests/sequence_reference_guard.rs",
       "storage_target": "temporary/local artifact directory",
       "synthetic_or_test_double": true,
       "test_status": "TEST_ONLY"
@@ -6685,6 +6765,29 @@
     {
       "classification": "VERIFICATION_ONLY",
       "data_origin": "local repository files and synthetic unit fixtures; no provider contact",
+      "entry_point": "python3 scripts/check_cargo_graph.py",
+      "execution_mode": "ON_DEMAND_CLI",
+      "name": "check_cargo_graph",
+      "owner": "nirnay:scripts",
+      "production_status": "CI_GATE_OR_LOCAL_TOOL",
+      "repository": "nirnay",
+      "rights_requirement": "NONE (no rights-controlled data)",
+      "risk_note": "",
+      "runtime_dependencies": [
+        "python 3.12",
+        "stdlib"
+      ],
+      "side_effects": [
+        "reads repository files; no provider or live execution side effects"
+      ],
+      "source_path": "scripts/check_cargo_graph.py",
+      "storage_target": "temporary directory / stdout only",
+      "synthetic_or_test_double": false,
+      "test_status": "SELF_TEST_AVAILABLE"
+    },
+    {
+      "classification": "VERIFICATION_ONLY",
+      "data_origin": "local repository files and synthetic unit fixtures; no provider contact",
       "entry_point": "python3 scripts/check_code_digest.py",
       "execution_mode": "ON_DEMAND_CLI",
       "name": "check_code_digest",
@@ -7235,6 +7338,30 @@
       "storage_target": "temporary directory / stdout only",
       "synthetic_or_test_double": false,
       "test_status": "SELF_TEST_AVAILABLE"
+    },
+    {
+      "classification": "TEST_ONLY",
+      "data_origin": "local repository files and synthetic unit fixtures; no provider contact",
+      "entry_point": "python3 scripts/test_check_cargo_graph.py (pytest)",
+      "execution_mode": "IN_PROCESS_TEST",
+      "name": "test_check_cargo_graph (test)",
+      "owner": "nirnay:scripts",
+      "production_status": "NOT_PRODUCTION_TEST_MODULE",
+      "repository": "nirnay",
+      "rights_requirement": "NONE (no rights-controlled data)",
+      "risk_note": "Test module uses synthetic fixtures; no rights, admission or market-data claim.",
+      "runtime_dependencies": [
+        "python 3.12",
+        "stdlib",
+        "pytest>=8.0"
+      ],
+      "side_effects": [
+        "reads repository files and writes assertions or local reports"
+      ],
+      "source_path": "scripts/test_check_cargo_graph.py",
+      "storage_target": "temporary directory / stdout only",
+      "synthetic_or_test_double": true,
+      "test_status": "TEST_ONLY"
     },
     {
       "classification": "TEST_ONLY",
@@ -7933,7 +8060,7 @@
   },
   "source_heads": {
     "fieldbook": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
-    "nirnay": "b5f52117f105762179f8f3f67148d6ee7c20102f",
+    "nirnay": "613a2f875f93124cf059e740e0cbe81bf61840c3",
     "workspace": "3799ce8edc7d85a66ae1d9ac8d7ad20cdacd679a"
   },
   "totals": {
@@ -7943,15 +8070,15 @@
       "RESEARCH_ONLY": 19,
       "RETIRED": 0,
       "SIMULATION_ONLY": 2,
-      "TEST_ONLY": 132,
-      "VERIFICATION_ONLY": 90
+      "TEST_ONLY": 134,
+      "VERIFICATION_ONLY": 92
     },
     "by_repository": {
-      "fieldbook": 70,
-      "nirnay": 166,
+      "fieldbook": 71,
+      "nirnay": 169,
       "siebensterne-workspace": 11
     },
-    "executables": 247,
-    "with_risk_note": 146
+    "executables": 251,
+    "with_risk_note": 148
   }
 }
