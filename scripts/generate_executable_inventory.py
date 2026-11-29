@@ -107,7 +107,7 @@ def require_exact_checkout(root: Path, state: dict) -> dict:
     return out
 
 
-def cargo_targets(repo_root: Path) -> tuple[list[dict], dict]:
+def cargo_targets(repo_root: Path, extra_manifest: Path | None = None) -> tuple[list[dict], dict]:
     proc = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
         cwd=str(repo_root), capture_output=True, text=True, timeout=300, check=False,
@@ -141,6 +141,36 @@ def cargo_targets(repo_root: Path) -> tuple[list[dict], dict]:
                 "entry_point": ENTRY_VERB[kind] + target["name"],
                 "dependencies": deps,
             })
+    if extra_manifest is not None:
+        proc2 = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline",
+             "--manifest-path", str(extra_manifest)],
+            cwd=str(repo_root), capture_output=True, text=True, timeout=300, check=False,
+        )
+        if proc2.returncode != 0:
+            raise RuntimeError(f"cargo metadata failed for {extra_manifest}: {proc2.stderr[-500:]}")
+        data2 = json.loads(proc2.stdout)
+        for package in data2["packages"]:
+            deps = sorted({d["name"] for d in package.get("dependencies", [])})
+            for target in package["targets"]:
+                kind = next((k for k in KINDS if k in target["kind"]), None)
+                if kind is None:
+                    continue
+                kinds[kind] += 1
+                if kind not in EXECUTABLE_KINDS:
+                    continue
+                src = Path(target["src_path"]).resolve()
+                try:
+                    rel = src.relative_to(repo_root.resolve()).as_posix()
+                except ValueError as exc:
+                    raise RuntimeError(f"{src} escapes {repo_root}") from exc
+                if rel == ".." or rel.startswith("../") or Path(rel).is_absolute():
+                    raise RuntimeError(f"unsafe source path: {rel}")
+                targets.append({
+                    "package": package["name"], "target": target["name"], "kind": kind,
+                    "source_path": rel, "entry_point": ENTRY_VERB[kind] + target["name"],
+                    "dependencies": deps,
+                })
     return targets, dict(kinds)
 
 
@@ -417,7 +447,8 @@ def discover(root: Path) -> tuple[list[dict], list[str], dict, dict]:
             _target_kind=f"script:scripts/{fname}")
 
     for repo in ("fieldbook", "nirnay"):
-        targets, cargo_summary = cargo_targets(root / repo)
+        extra = root / repo / "simulation" / "paper-runner" / "Cargo.toml"
+        targets, cargo_summary = cargo_targets(root / repo, extra if repo == "nirnay" and extra.is_file() else None)
         summary["cargo"][repo] = cargo_summary
         seen_names: Counter = Counter()
         for target in targets:
