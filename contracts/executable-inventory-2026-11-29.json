@@ -427,6 +427,12 @@
         "target_kind": "python-script:tests/test_naming_gate.py"
       },
       {
+        "entry_point": "cargo run --bin sbe-gen",
+        "repository": "fieldbook",
+        "source_path": "tools/sbe-gen/src/main.rs",
+        "target_kind": "cargo:bin:sbe-gen"
+      },
+      {
         "entry_point": "cargo run --bin xtask",
         "repository": "fieldbook",
         "source_path": "xtask/src/main.rs",
@@ -1514,7 +1520,7 @@
       }
     ],
     "method": "cargo metadata --no-deps + pyproject console scripts + executable scripts + CI/release entry points",
-    "sha256": "d5963a0e3bfb27f37d2c691829ce9064509d709c028a272ce2ecbf61711982ba",
+    "sha256": "0bc547ab2ab29a3dfb0e080edf006f89a8934babc78c25b0596d452e2422dad5",
     "source_heads": {
       "fieldbook": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
       "nirnay": "613a2f875f93124cf059e740e0cbe81bf61840c3",
@@ -1524,7 +1530,7 @@
       "cargo": {
         "fieldbook": {
           "bench": 2,
-          "bin": 3,
+          "bin": 4,
           "lib": 1,
           "test": 16
         },
@@ -3288,6 +3294,32 @@
       "storage_target": "temporary directory / stdout only",
       "synthetic_or_test_double": true,
       "test_status": "TEST_ONLY"
+    },
+    {
+      "classification": "VERIFICATION_ONLY",
+      "data_origin": "local crate inputs only; no provider contact",
+      "entry_point": "cargo run --bin sbe-gen",
+      "execution_mode": "ON_DEMAND_CLI",
+      "name": "sbe-gen",
+      "owner": "fieldbook:sbe-gen",
+      "production_status": "NOT_PRODUCTION",
+      "repository": "fieldbook",
+      "rights_requirement": "NONE (no rights-controlled data)",
+      "risk_note": "",
+      "runtime_dependencies": [
+        "rustc/cargo 1.99.1",
+        "ergo-sbe",
+        "indexmap",
+        "serde",
+        "serde_yaml_ng"
+      ],
+      "side_effects": [
+        "executes bin target in-process; no network provider contact"
+      ],
+      "source_path": "tools/sbe-gen/src/main.rs",
+      "storage_target": "temporary/local artifact directory",
+      "synthetic_or_test_double": false,
+      "test_status": "NONE"
     },
     {
       "classification": "VERIFICATION_ONLY",
@@ -8039,14 +8071,14 @@
       "RETIRED": 0,
       "SIMULATION_ONLY": 2,
       "TEST_ONLY": 134,
-      "VERIFICATION_ONLY": 91
+      "VERIFICATION_ONLY": 92
     },
     "by_repository": {
-      "fieldbook": 70,
+      "fieldbook": 71,
       "nirnay": 169,
       "siebensterne-workspace": 11
     },
-    "executables": 250,
+    "executables": 251,
     "with_risk_note": 148
   }
 }

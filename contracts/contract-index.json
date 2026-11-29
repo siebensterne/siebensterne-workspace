@@ -49,7 +49,7 @@
   "inventory": {
     "path": "contracts/executable-inventory-2026-11-29.json",
     "schema_version": 1,
-    "sha256": "d2d5074e55585e72da3941d9061805e418440181761b97060ac344562e71f72b",
+    "sha256": "61402fa21b3a0e88f0022959bb21742a978accfe2215d5d8e4ca8490c555da24",
     "status": "INVENTORY_RECORDED_PENDING_OWNER_REVIEW",
     "note": "Machine-readable executable inventory at the recorded heads. Recording does not grant rights, admit data, change gates or enable execution.",
     "supersedes": [
@@ -59,6 +59,10 @@
       },
       {
         "sha256": "51883adf772c026c5e5f9b8b965e94480cd53684131f07068d404dbbc4801c2b",
+        "role": "SUPERSEDED"
+      },
+      {
+        "sha256": "d2d5074e55585e72da3941d9061805e418440181761b97060ac344562e71f72b",
         "role": "SUPERSEDED"
       }
     ],
@@ -105,7 +109,7 @@
     "nirnay_head": "613a2f875f93124cf059e740e0cbe81bf61840c3",
     "fieldbook_head": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
     "inventory": "CORRECTED_REGENERATED_AND_VALIDATED",
-    "inventory_sha256": "51883adf772c026c5e5f9b8b965e94480cd53684131f07068d404dbbc4801c2b",
+    "inventory_sha256": "61402fa21b3a0e88f0022959bb21742a978accfe2215d5d8e4ca8490c555da24",
     "inventory_prior_sha256": "4445aa0e011f8d1c6e6187758a2a4a1b72d948f5eaa5b3154659009cecb59e47",
     "graph_metadata_gate": "BUILD_GRAPH_AND_METADATA_GATE_VERIFIED",
     "simulator": "ISOLATED_TEST_ONLY_DOUBLE",
@@ -117,6 +121,8 @@
       "workspace_rights_refusal_gate": "46198223102",
       "workspace_NDC": "46198222987"
     },
-    "note": "Status references only; no right, admission, collection, market-data permission or live execution is granted. G4/G5/G9 stay BLOCKED."
+    "note": "Status references only; no right, admission, collection, market-data permission or live execution is granted. G4/G5/G9 stay BLOCKED.",
+    "inventory_records": 251,
+    "generator_scope": "ROOT_WORKSPACES_PLUS_NESTED_SIMULATION_AND_SBE_GEN_WORKSPACES"
   }
 }

@@ -107,7 +107,7 @@ def require_exact_checkout(root: Path, state: dict) -> dict:
     return out
 
 
-def cargo_targets(repo_root: Path, extra_manifest: Path | None = None) -> tuple[list[dict], dict]:
+def cargo_targets(repo_root: Path, extra_manifests: tuple[Path, ...] = ()) -> tuple[list[dict], dict]:
     proc = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
         cwd=str(repo_root), capture_output=True, text=True, timeout=300, check=False,
@@ -141,7 +141,7 @@ def cargo_targets(repo_root: Path, extra_manifest: Path | None = None) -> tuple[
                 "entry_point": ENTRY_VERB[kind] + target["name"],
                 "dependencies": deps,
             })
-    if extra_manifest is not None:
+    for extra_manifest in extra_manifests:
         proc2 = subprocess.run(
             ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline",
              "--manifest-path", str(extra_manifest)],
@@ -447,8 +447,12 @@ def discover(root: Path) -> tuple[list[dict], list[str], dict, dict]:
             _target_kind=f"script:scripts/{fname}")
 
     for repo in ("fieldbook", "nirnay"):
-        extra = root / repo / "simulation" / "paper-runner" / "Cargo.toml"
-        targets, cargo_summary = cargo_targets(root / repo, extra if repo == "nirnay" and extra.is_file() else None)
+        nested = {
+            "fieldbook": (root / repo / "tools" / "sbe-gen" / "Cargo.toml",),
+            "nirnay": (root / repo / "simulation" / "paper-runner" / "Cargo.toml",),
+        }[repo]
+        extras = tuple(path for path in nested if path.is_file())
+        targets, cargo_summary = cargo_targets(root / repo, extras)
         summary["cargo"][repo] = cargo_summary
         seen_names: Counter = Counter()
         for target in targets:
